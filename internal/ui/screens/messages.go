@@ -81,6 +81,9 @@ type SharedConfigMsg struct {
 	// DebugLog is the user's raw preference (config.Config.Debug), read by
 	// the settings screen only; it takes effect on the next launch.
 	DebugLog bool
+	// ConfirmExit is the user's raw preference (config.Config.ConfirmExit),
+	// read by the settings screen only; App gates q / ctrl+q on its own copy.
+	ConfirmExit bool
 	// DesktopNotifications is the user's raw preference
 	// (config.Config.DesktopNotifications), used by the settings screen to
 	// display/edit the toggle — see docs/53-desktop-notifications.md.

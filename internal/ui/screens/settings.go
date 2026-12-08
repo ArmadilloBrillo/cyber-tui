@@ -352,6 +352,11 @@ var settingsGroups = []settingsGroup{
 				getBool: func(m SettingsModel) bool { return m.local.DebugLog },
 				toggle:  func(m SettingsModel) SettingsModel { m.local.DebugLog = !m.local.DebugLog; return m },
 			},
+			{
+				label: "confirm before quitting", kind: "bool",
+				getBool: func(m SettingsModel) bool { return m.local.ConfirmExit },
+				toggle:  func(m SettingsModel) SettingsModel { m.local.ConfirmExit = !m.local.ConfirmExit; return m },
+			},
 		},
 	},
 }
@@ -366,6 +371,7 @@ type LocalPrefs struct {
 	ShowGlobeTab            bool // positive polarity of config HideGlobeTab
 	RevealContentWarnings   bool
 	DebugLog                bool
+	ConfirmExit             bool
 	MaxThreadDepth          int
 	Timezone                string // UTC offset label
 	ImageViewer             string // "terminal" or "browser"
@@ -558,6 +564,7 @@ func (m SettingsModel) Update(msg tea.Msg) (SettingsModel, tea.Cmd) {
 				ShowGlobeTab:            msg.ShowGlobeTab,
 				RevealContentWarnings:   msg.RevealContentWarnings,
 				DebugLog:                msg.DebugLog,
+				ConfirmExit:             msg.ConfirmExit,
 				MaxThreadDepth:          msg.MaxThreadDepth,
 				Timezone:                tz,
 				ImageViewer:             iv,

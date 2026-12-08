@@ -1326,6 +1326,44 @@ func TestSettings_DebugLog_ToggleSaveRevertSeed(t *testing.T) {
 	}
 }
 
+func TestSettings_ConfirmExit_ToggleSaveRevertSeed(t *testing.T) {
+	m := initSettings(defaultSettings())
+	idx := -1
+	for i, it := range flatItems(m) {
+		if it.label == "confirm before quitting" {
+			idx = i
+			break
+		}
+	}
+	if idx == -1 {
+		t.Fatal("expected a confirm-exit settings item")
+	}
+	m.cursor = idx
+	m, _ = m.Update(keyMsg("enter"))
+	if !m.local.ConfirmExit || !m.IsDirty() {
+		t.Fatalf("toggle: confirmExit = %v, dirty = %v, want both true", m.local.ConfirmExit, m.IsDirty())
+	}
+
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if cmd == nil {
+		t.Fatal("ctrl+s should emit a cmd")
+	}
+	if save, ok := cmd().(SaveSettingsMsg); !ok || !save.Prefs.ConfirmExit {
+		t.Errorf("SaveSettingsMsg = %+v, want ConfirmExit true", save)
+	}
+
+	m, _ = m.Update(keyMsg("esc"))
+	if m.local.ConfirmExit {
+		t.Error("esc should revert confirmExit to the saved baseline")
+	}
+
+	m = NewSettingsModel()
+	m, _ = m.Update(SharedConfigMsg{Width: 80, Height: 40, ConfirmExit: true})
+	if !m.local.ConfirmExit || m.IsDirty() {
+		t.Errorf("seed: confirmExit = %v, dirty = %v, want true/false", m.local.ConfirmExit, m.IsDirty())
+	}
+}
+
 func TestLocalPrefs_Equal(t *testing.T) {
 	base := LocalPrefs{Timezone: "UTC", KeywordAlerts: nil}
 	if !base.equal(LocalPrefs{Timezone: "UTC", KeywordAlerts: []string{}}) {
