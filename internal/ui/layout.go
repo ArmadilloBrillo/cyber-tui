@@ -46,6 +46,7 @@ type modalRenderer interface {
 	renderThemeEditor(a App) string
 	renderPathPrompt(a App) string
 	renderHelpModal(a App) string
+	renderQuitConfirm(a App) string
 	renderURLPicker(a App) string
 	renderIconPicker(a App) string
 	renderAttachURLPrompt(a App) string
@@ -75,6 +76,8 @@ func compositeOverlays(l modalRenderer, a *App, base string) string {
 		return overlayCenter(base, l.renderPathPrompt(*a), a.width, a.height)
 	case a.helpModalOpen:
 		return overlayCenter(base, l.renderHelpModal(*a), a.width, a.height)
+	case a.quitConfirmOpen:
+		return overlayCenter(base, l.renderQuitConfirm(*a), a.width, a.height)
 	case a.urlPickerOpen:
 		return overlayCenter(base, l.renderURLPicker(*a), a.width, a.height)
 	case a.iconPickerOpen:

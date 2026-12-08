@@ -547,6 +547,7 @@ func (f fakeModalRenderer) renderThemePicker(a App) string     { return "" }
 func (f fakeModalRenderer) renderThemeEditor(a App) string     { return "" }
 func (f fakeModalRenderer) renderPathPrompt(a App) string      { return "" }
 func (f fakeModalRenderer) renderHelpModal(a App) string       { return "" }
+func (f fakeModalRenderer) renderQuitConfirm(a App) string     { return "" }
 func (f fakeModalRenderer) renderURLPicker(a App) string       { return "" }
 func (f fakeModalRenderer) renderIconPicker(a App) string      { return "" }
 func (f fakeModalRenderer) renderAttachURLPrompt(a App) string { return "" }

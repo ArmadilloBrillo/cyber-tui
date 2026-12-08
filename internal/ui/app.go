@@ -163,6 +163,9 @@ type App struct {
 	// helpModal state — open with '?', close with any key.
 	helpModalOpen bool
 
+	// quitConfirmOpen is set by q / ctrl+q when confirmExit is on.
+	quitConfirmOpen bool
+
 	// leaderPending is armed by the "g" ("go to") leader key and resolved by
 	// the very next keypress against screenForMnemonic — e.g. "g" then "f"
 	// jumps to Feed. An unmapped follow-up key silently cancels it.
@@ -493,6 +496,8 @@ type App struct {
 	hardBreakKey string
 	// revealContentWarnings is the local config value (config.Config.RevealContentWarnings).
 	revealContentWarnings bool
+	// confirmExit is the local config value (config.Config.ConfirmExit).
+	confirmExit bool
 	// debugLog is the local config value (config.Config.Debug). main reads
 	// it at startup, so changing it only takes effect on the next launch.
 	debugLog bool
@@ -738,6 +743,7 @@ func (a App) WithSavedPreferences(s config.Config) App {
 	a.maxThreadDepth = s.GetMaxThreadDepth()
 	a.hardBreakKey = s.GetHardBreakKey()
 	a.revealContentWarnings = s.RevealContentWarnings
+	a.confirmExit = s.ConfirmExit
 	a.debugLog = s.Debug
 	a.imageViewer = s.ImageViewer
 	a.graphicsProtocolName = s.GraphicsProtocol
@@ -1070,7 +1076,7 @@ func (a App) updateAll(msg tea.Msg) App {
 // Call this whenever loc, relaxed, or dimensions change outside of a
 // WindowSizeMsg (e.g. after login, timezone change, or density toggle).
 func (a *App) broadcastConfig() {
-	msg := screens.SharedConfigMsg{Width: a.layout.ContentWidth(a.width), Height: a.height, Loc: a.loc, Relaxed: a.relaxed, Settings: a.settings, WanderLust: a.wanderLust, FeedManualRefreshOnly: a.feedManualRefreshOnly, TypingIndicatorsEnabled: a.typingIndicatorsEnabled, DesktopNotifications: a.desktopNotifications, KeywordAlerts: a.keywordAlerts, ShowGlobeTab: a.showGlobeTab, MaxThreadDepth: a.maxThreadDepth, Timezone: a.timezone, ImageViewer: a.imageViewer, GraphicsProtocol: a.graphicsProtocolName, InlineImages: a.inlineImages, InlineImagesEnabled: a.canInlineImages(), Dithering: a.dithering, OwnGuildSlug: a.currentUser.GuildSlug, OwnApprenticeSlugs: a.ownApprenticeSlugs, HardBreakKey: a.hardBreakKey, RevealContentWarnings: a.revealContentWarnings, DebugLog: a.debugLog}
+	msg := screens.SharedConfigMsg{Width: a.layout.ContentWidth(a.width), Height: a.height, Loc: a.loc, Relaxed: a.relaxed, Settings: a.settings, WanderLust: a.wanderLust, FeedManualRefreshOnly: a.feedManualRefreshOnly, TypingIndicatorsEnabled: a.typingIndicatorsEnabled, DesktopNotifications: a.desktopNotifications, KeywordAlerts: a.keywordAlerts, ShowGlobeTab: a.showGlobeTab, MaxThreadDepth: a.maxThreadDepth, Timezone: a.timezone, ImageViewer: a.imageViewer, GraphicsProtocol: a.graphicsProtocolName, InlineImages: a.inlineImages, InlineImagesEnabled: a.canInlineImages(), Dithering: a.dithering, OwnGuildSlug: a.currentUser.GuildSlug, OwnApprenticeSlugs: a.ownApprenticeSlugs, HardBreakKey: a.hardBreakKey, RevealContentWarnings: a.revealContentWarnings, DebugLog: a.debugLog, ConfirmExit: a.confirmExit}
 	*a = a.updateAll(msg)
 }
 
@@ -1133,6 +1139,10 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 	}
 	if a.helpModalOpen {
 		model, cmd := a.handleHelpModalKey(m)
+		return ptrTo(model.(App)), cmd, true
+	}
+	if a.quitConfirmOpen {
+		model, cmd := a.handleQuitConfirmKey(m)
 		return ptrTo(model.(App)), cmd, true
 	}
 	if a.urlPickerOpen {
@@ -1318,11 +1328,13 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 			a.search = a.search.FocusQuery()
 			return a, nil, true
 		}
-	case "ctrl+c", "ctrl+q":
+	case "ctrl+c":
 		return a, tea.Quit, true
+	case "ctrl+q":
+		return a.quitOrConfirm()
 	case "q":
 		if a.active != screenLogin {
-			return a, tea.Quit, true
+			return a.quitOrConfirm()
 		}
 	case "esc":
 		if a.active == screenLogin {
@@ -1965,6 +1977,7 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 		a.dithering = p.Dithering
 		a.hardBreakKey = p.HardBreakKey
 		a.revealContentWarnings = p.RevealContentWarnings
+		a.confirmExit = p.ConfirmExit
 		savedText := "settings saved"
 		if p.DebugLog != a.debugLog {
 			switch {
@@ -1988,6 +2001,7 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 				cfg.Debug = p.DebugLog
 				cfg.HardBreakKey = p.HardBreakKey
 				cfg.RevealContentWarnings = p.RevealContentWarnings
+				cfg.ConfirmExit = p.ConfirmExit
 				cfg.WanderLust = p.WanderLust
 				cfg.FeedManualRefreshOnly = p.FeedManualRefreshOnly
 				cfg.TypingIndicatorsDisabled = !p.TypingIndicatorsEnabled
@@ -3178,6 +3192,27 @@ func (a *App) refreshViewports() {
 // handleHelpModalKey closes the help modal on any keypress.
 func (a App) handleHelpModalKey(_ tea.KeyMsg) (tea.Model, tea.Cmd) {
 	a.helpModalOpen = false
+	return a, nil
+}
+
+// quitOrConfirm quits at once, or opens the y/n prompt when confirmExit is on.
+func (a *App) quitOrConfirm() (*App, tea.Cmd, bool) {
+	if a.confirmExit {
+		a.quitConfirmOpen = true
+		return a, nil, true
+	}
+	return a, tea.Quit, true
+}
+
+// handleQuitConfirmKey resolves the quit prompt; every key other than
+// y/n/esc is swallowed so a stray keypress neither quits nor leaks through.
+func (a App) handleQuitConfirmKey(m tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch m.String() {
+	case "y":
+		return a, tea.Quit
+	case "n", "esc":
+		a.quitConfirmOpen = false
+	}
 	return a, nil
 }
 

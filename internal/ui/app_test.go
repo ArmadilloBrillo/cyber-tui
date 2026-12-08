@@ -7612,3 +7612,60 @@ func TestCreateReplyCmd_Forbidden_ShowsRepliesDisabled(t *testing.T) {
 		t.Errorf("notifyMsg = %+v, want error-level replies-disabled text", msg)
 	}
 }
+
+// --- confirm exit ---
+
+func isQuitCmd(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	_, ok := cmd().(tea.QuitMsg)
+	return ok
+}
+
+func TestConfirmExit_OffQuitsImmediately(t *testing.T) {
+	for _, k := range []tea.KeyMsg{keyMsg("q"), {Type: tea.KeyCtrlQ}} {
+		next, cmd := loggedInApp().Update(k)
+		if !isQuitCmd(cmd) || next.(App).quitConfirmOpen {
+			t.Errorf("%v with confirmExit off: want immediate quit, no prompt", k)
+		}
+	}
+}
+
+func TestConfirmExit_OnPromptsThenResolves(t *testing.T) {
+	for _, k := range []tea.KeyMsg{keyMsg("q"), {Type: tea.KeyCtrlQ}} {
+		a := loggedInApp()
+		a.confirmExit = true
+		next, cmd := a.Update(k)
+		a = next.(App)
+		if isQuitCmd(cmd) || !a.quitConfirmOpen {
+			t.Fatalf("%v with confirmExit on: want prompt, no quit", k)
+		}
+
+		next, cmd = a.Update(keyMsg("x"))
+		if isQuitCmd(cmd) || !next.(App).quitConfirmOpen {
+			t.Errorf("unrelated key should be swallowed and keep the prompt open")
+		}
+
+		for _, cancel := range []tea.KeyMsg{keyMsg("n"), {Type: tea.KeyEsc}} {
+			next, cmd = a.Update(cancel)
+			if isQuitCmd(cmd) || next.(App).quitConfirmOpen {
+				t.Errorf("%v should close the prompt without quitting", cancel)
+			}
+		}
+
+		_, cmd = a.Update(keyMsg("y"))
+		if !isQuitCmd(cmd) {
+			t.Error("y should quit")
+		}
+	}
+}
+
+func TestConfirmExit_CtrlCStillQuitsImmediately(t *testing.T) {
+	a := loggedInApp()
+	a.confirmExit = true
+	next, cmd := a.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if !isQuitCmd(cmd) || next.(App).quitConfirmOpen {
+		t.Error("ctrl+c must quit immediately even with confirmExit on")
+	}
+}

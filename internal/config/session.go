@@ -142,6 +142,9 @@ type Config struct {
 	// turning this on is the reader's standing request.
 	RevealContentWarnings bool `json:"revealContentWarnings,omitempty"`
 
+	// ConfirmExit makes q / ctrl+q ask y/n before quitting. Off by default.
+	ConfirmExit bool `json:"confirmExit,omitempty"`
+
 	// ImageScale multiplies the fullscreen image modal's display size,
 	// relative to the image's own native (1:1 pixel) size — 1.0 shows it at
 	// native size (clamped to fit the terminal), not a fraction of the

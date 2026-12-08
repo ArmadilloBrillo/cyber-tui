@@ -626,6 +626,12 @@ func (l TabsLayout) renderHelpModal(a App) string {
 	return theme.ActiveBorder.Render(body)
 }
 
+func (l TabsLayout) renderQuitConfirm(_ App) string {
+	return theme.ActiveBorder.Render(theme.Highlight.Render("Quit cyber-tui?") + "  " +
+		theme.Base.Render("[y]es") + "  " +
+		theme.Subtle.Render("[n]o / esc"))
+}
+
 func (l TabsLayout) renderURLPicker(a App) string {
 	title := theme.Title.Render("open url")
 	items := make([]string, len(a.urlPickerItems))
