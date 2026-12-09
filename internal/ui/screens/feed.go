@@ -943,6 +943,17 @@ type feedBodyCacheEntry struct {
 	inlineImagesEnabled bool
 	revealCW            bool
 	themeName           string
+	eventKey            string // eventCacheKey: the event plus the minute, since its status text ages
+}
+
+// eventCacheKey identifies what a card's event line was rendered from: the
+// event itself and the current minute, as status text like "in 3h 20m"
+// changes once a minute. Empty for posts without an event.
+func eventCacheKey(e *model.Event, now time.Time) string {
+	if e == nil {
+		return ""
+	}
+	return fmt.Sprintf("%+v@%d", *e, now.Truncate(time.Minute).Unix())
 }
 
 // evictStaleBodyCache drops bodyCache entries for posts no longer present in
@@ -967,14 +978,15 @@ func (m FeedModel) renderPost(p model.Post, selected bool) (string, []postImageS
 	_, bookmarked := m.bookmarkedPostIDs[p.ID]
 	_, watched := m.watchedPostIDs[p.ID]
 	topics := strings.Join(p.Topics, ",")
+	eventKey := eventCacheKey(p.Event, timeNow())
 
 	body, imgSlots, ok := "", []postImageSlot(nil), false
-	if e, hit := m.bodyCache[p.ID]; hit && e.width == m.width && e.bookmarked == bookmarked && e.watched == watched && e.content == p.Content && e.title == p.Title && e.contentWarning == p.ContentWarning && e.topics == topics && e.isPublic == p.IsPublic && e.isNSFW == p.IsNSFW && e.repliesDisabled == p.RepliesDisabled && e.editedAt.Equal(p.EditedAt) && e.inlineImagesEnabled == m.inlineImagesEnabled && e.revealCW == m.revealCW && e.themeName == theme.CurrentName() {
+	if e, hit := m.bodyCache[p.ID]; hit && e.width == m.width && e.bookmarked == bookmarked && e.watched == watched && e.content == p.Content && e.title == p.Title && e.contentWarning == p.ContentWarning && e.topics == topics && e.isPublic == p.IsPublic && e.isNSFW == p.IsNSFW && e.repliesDisabled == p.RepliesDisabled && e.editedAt.Equal(p.EditedAt) && e.inlineImagesEnabled == m.inlineImagesEnabled && e.revealCW == m.revealCW && e.themeName == theme.CurrentName() && e.eventKey == eventKey {
 		body, imgSlots, ok = e.body, e.imgSlots, true
 	}
 	if !ok {
 		body, imgSlots = renderPostBody(p, bookmarked, watched, m.width, m.location(), m.timeDisplayFormat, postMaxBodyLines, m.inlineImagesEnabled, m.revealCW)
-		m.bodyCache[p.ID] = feedBodyCacheEntry{body: body, imgSlots: imgSlots, width: m.width, bookmarked: bookmarked, watched: watched, content: p.Content, title: p.Title, contentWarning: p.ContentWarning, topics: topics, isPublic: p.IsPublic, isNSFW: p.IsNSFW, repliesDisabled: p.RepliesDisabled, editedAt: p.EditedAt, inlineImagesEnabled: m.inlineImagesEnabled, revealCW: m.revealCW, themeName: theme.CurrentName()}
+		m.bodyCache[p.ID] = feedBodyCacheEntry{body: body, imgSlots: imgSlots, width: m.width, bookmarked: bookmarked, watched: watched, content: p.Content, title: p.Title, contentWarning: p.ContentWarning, topics: topics, isPublic: p.IsPublic, isNSFW: p.IsNSFW, repliesDisabled: p.RepliesDisabled, editedAt: p.EditedAt, inlineImagesEnabled: m.inlineImagesEnabled, revealCW: m.revealCW, themeName: theme.CurrentName(), eventKey: eventKey}
 	}
 
 	boxStyle := theme.Border

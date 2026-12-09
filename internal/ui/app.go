@@ -855,6 +855,13 @@ func (a *App) step(msg tea.Msg) tea.Cmd {
 	if cmailUnreadBefore >= 0 {
 		*a, cmd = a.maybeNotifyNewCMail(cmailUnreadBefore, cmd)
 	}
+	// Checked here rather than at each SetPost call site: posts reach
+	// PostDetail from many paths, some with the event only known after a
+	// second load.
+	if a.postDetail.NeedsAttendance() {
+		a.postDetail = a.postDetail.MarkAttendanceRequested()
+		cmd = tea.Batch(cmd, a.getAttendanceCmd(a.postDetail.PostID()))
+	}
 	if a.active != prevActive {
 		// See screenSwitchedAt's doc comment (App struct) and
 		// inlineImageSwitchSettleDelay's — injectInlineImages uses this to
@@ -1546,8 +1553,91 @@ func (a *App) handlePostDetail(msg tea.Msg) (*App, tea.Cmd, bool) {
 		return a, a.flagPostCmd(msg.PostID, msg.Reason), true
 	case screens.FlagReplyMsg:
 		return a, a.flagReplyCmd(msg.ReplyID, msg.Reason), true
+	case attendanceLoadedMsg:
+		// A failed fetch leaves the box without counts; nothing to report.
+		if msg.err == nil {
+			a.postDetail = a.postDetail.SetAttendance(msg.postID, msg.att)
+		}
+		return a, nil, true
+	case screens.ToggleAttendMsg:
+		return a, a.attendCmd(msg.PostID, msg.Attend), true
+	case attendResultMsg:
+		if msg.err == nil {
+			a.postDetail = a.postDetail.SetAttendance(msg.postID, msg.att)
+			if msg.postID == a.postDetail.PostID() && a.postDetail.AttendeesOpen() {
+				return a, a.getAttendeesCmd(msg.postID), true
+			}
+			return a, nil, true
+		}
+		var apiErr *api.APIError
+		isAPIErr := errors.As(msg.err, &apiErr)
+		closed := isAPIErr && apiErr.Status == 409
+		a.postDetail = a.postDetail.AttendFailed(msg.postID, closed)
+		var notifyCmd tea.Cmd
+		switch {
+		case closed:
+			*a, notifyCmd = a.notify(notifyError, "attendance has closed")
+			return a, tea.Batch(notifyCmd, a.getAttendanceCmd(msg.postID)), true
+		case isAPIErr && apiErr.Status == 403:
+			*a, notifyCmd = a.notify(notifyError, "can't attend — the author has blocked you")
+			return a, notifyCmd, true
+		}
+		err := msg.err
+		return a, func() tea.Msg { return actionErrMsg{err} }, true
+	case screens.FetchAttendeesMsg:
+		return a, a.getAttendeesCmd(msg.PostID), true
+	case attendeesLoadedMsg:
+		a.postDetail = a.postDetail.SetAttendees(msg.postID, msg.list, msg.err)
+		if msg.err != nil && msg.postID == a.postDetail.PostID() {
+			err := msg.err
+			return a, func() tea.Msg { return actionErrMsg{err} }, true
+		}
+		return a, nil, true
 	}
 	return a, nil, false
+}
+
+type attendanceLoadedMsg struct {
+	postID string
+	att    model.Attendance
+	err    error
+}
+
+type attendResultMsg struct {
+	postID string
+	att    model.Attendance
+	err    error
+}
+
+type attendeesLoadedMsg struct {
+	postID string
+	list   []model.Attendee
+	err    error
+}
+
+func (a *App) getAttendanceCmd(postID string) tea.Cmd {
+	return func() tea.Msg {
+		att, err := a.client.GetAttendance(postID)
+		return attendanceLoadedMsg{postID: postID, att: att, err: err}
+	}
+}
+
+func (a *App) attendCmd(postID string, attend bool) tea.Cmd {
+	return func() tea.Msg {
+		call := a.client.Unattend
+		if attend {
+			call = a.client.Attend
+		}
+		att, err := call(postID)
+		return attendResultMsg{postID: postID, att: att, err: err}
+	}
+}
+
+func (a *App) getAttendeesCmd(postID string) tea.Cmd {
+	return func() tea.Msg {
+		list, _, err := a.client.GetAttendees(postID, "")
+		return attendeesLoadedMsg{postID: postID, list: list, err: err}
+	}
 }
 
 // handleChatrooms processes chatroom messages.
