@@ -5531,7 +5531,7 @@ func (a *App) createReplyCmd(postID, content, parentReplyID string, audioAttachm
 // in a post's attachments array).
 func (a *App) createPostCmd(content, title, slug, contentWarning string, topics []string, isPublic, isNSFW, repliesDisabled bool, audioAttachment *model.Attachment) tea.Cmd {
 	return func() tea.Msg {
-		post, err := a.client.CreatePost(content, title, slug, topics, isPublic, isNSFW, repliesDisabled, contentWarning, audioAttachment)
+		post, err := a.client.CreatePost(content, title, slug, topics, isPublic, isNSFW, repliesDisabled, contentWarning, audioAttachment, nil)
 		if err != nil {
 			if errors.Is(err, api.ErrUnauthorized) {
 				return actionErrMsg{err} // let handleUnauthorized redirect to login
@@ -6348,7 +6348,7 @@ func (a *App) loadGuildPostsPageCmd(slug, cursor string) tea.Cmd {
 
 func (a *App) createGuildPostCmd(slug, content, title, postSlug string, topics []string) tea.Cmd {
 	return func() tea.Msg {
-		_, err := a.client.CreateGuildPost(slug, content, title, postSlug, topics)
+		_, err := a.client.CreateGuildPost(slug, content, title, postSlug, topics, nil)
 		if err != nil {
 			return actionErrMsg{err}
 		}
@@ -6497,7 +6497,7 @@ func (a *App) editPostCmd(postID, content, title, contentWarning string, topics 
 				attachments = append(attachments, *audioAttachment)
 			}
 		}
-		if err := a.client.EditPost(postID, content, title, topics, isPublic, isNSFW, contentWarning, attachments, attachmentTouched); err != nil {
+		if err := a.client.EditPost(postID, content, title, topics, isPublic, isNSFW, contentWarning, attachments, attachmentTouched, nil, false); err != nil {
 			return editErrorMsg(err)
 		}
 		return postEditedMsg{
@@ -6606,7 +6606,7 @@ func (a *App) deleteRoomMessageCmd(roomID, messageID string) tea.Cmd {
 // Published notes have no title, are private, and not marked NSFW.
 func (a *App) publishNoteCmd(content string, topics []string) tea.Cmd {
 	return func() tea.Msg {
-		_, err := a.client.CreatePost(content, "", "", topics, false, false, false, "", nil)
+		_, err := a.client.CreatePost(content, "", "", topics, false, false, false, "", nil, nil)
 		if err != nil {
 			if errors.Is(err, api.ErrUnauthorized) {
 				return actionErrMsg{err} // let handleUnauthorized redirect to login

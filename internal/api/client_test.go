@@ -253,7 +253,7 @@ func TestHTTPCreatePost_SendsAllFields(t *testing.T) {
 	})))
 	c.Login("u@example.com", "pass") //nolint:errcheck
 
-	post, err := c.CreatePost("body text", "My Title", "", []string{"cyber"}, true, true, false, "spoilers", nil)
+	post, err := c.CreatePost("body text", "My Title", "", []string{"cyber"}, true, true, false, "spoilers", nil, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -3698,7 +3698,7 @@ func TestHTTPEditPost_CallsCorrectEndpoint(t *testing.T) {
 	})))
 	c.Login("u@example.com", "pass")
 
-	err := c.EditPost("p1", "corrected content", "New Title", []string{"go", "cli"}, true, false, "", nil, false)
+	err := c.EditPost("p1", "corrected content", "New Title", []string{"go", "cli"}, true, false, "", nil, false, nil, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -3731,7 +3731,7 @@ func TestHTTPEditPost_SendsEmptyTitleToClear(t *testing.T) {
 	})))
 	c.Login("u@example.com", "pass")
 
-	if err := c.EditPost("p1", "content", "", nil, false, false, "", nil, false); err != nil {
+	if err := c.EditPost("p1", "content", "", nil, false, false, "", nil, false, nil, false); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if !sawTitleKey {
@@ -3754,7 +3754,7 @@ func TestHTTPCreatePost_SendsAttachment(t *testing.T) {
 	c.Login("u@example.com", "pass")
 
 	attachment := &model.Attachment{Type: "gif", Src: "https://example.com/pic.gif", Width: 100, Height: 80}
-	if _, err := c.CreatePost("content", "", "", nil, false, false, false, "", attachment); err != nil {
+	if _, err := c.CreatePost("content", "", "", nil, false, false, false, "", attachment, nil); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	attachments, ok := gotBody["attachments"].([]any)
@@ -3778,7 +3778,7 @@ func TestHTTPCreatePost_NoAttachmentURL_OmitsAttachments(t *testing.T) {
 	})))
 	c.Login("u@example.com", "pass")
 
-	if _, err := c.CreatePost("content", "", "", nil, false, false, false, "", nil); err != nil {
+	if _, err := c.CreatePost("content", "", "", nil, false, false, false, "", nil, nil); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if sawAttachmentsKey {
@@ -3821,7 +3821,7 @@ func TestHTTPEditPost_AttachmentTouched(t *testing.T) {
 			})))
 			c.Login("u@example.com", "pass")
 
-			if err := c.EditPost("p1", "content", "title", nil, false, false, "", tc.attachments, tc.attachmentTouched); err != nil {
+			if err := c.EditPost("p1", "content", "title", nil, false, false, "", tc.attachments, tc.attachmentTouched, nil, false); err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
 			if sawKey != tc.wantKeyPresent {
@@ -3844,7 +3844,7 @@ func TestHTTPEditPost_Forbidden(t *testing.T) {
 	})))
 	c.Login("u@example.com", "pass")
 
-	err := c.EditPost("p1", "content", "title", nil, false, false, "", nil, false)
+	err := c.EditPost("p1", "content", "title", nil, false, false, "", nil, false, nil, false)
 	apiErr, ok := asAPIError(err)
 	if !ok {
 		t.Fatalf("expected *APIError, got %T: %v", err, err)
@@ -4346,7 +4346,7 @@ func TestHTTPCreatePost_SendsRepliesDisabled(t *testing.T) {
 	})))
 	c.Login("u@example.com", "pass") //nolint:errcheck
 
-	post, err := c.CreatePost("body", "", "", nil, false, false, true, "", nil)
+	post, err := c.CreatePost("body", "", "", nil, false, false, true, "", nil, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

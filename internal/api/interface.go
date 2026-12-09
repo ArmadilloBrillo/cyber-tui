@@ -30,7 +30,8 @@ type Client interface {
 	// attachment, if non-nil, attaches an audio (YouTube) track — the only
 	// native attachment type the API still accepts on posts as of v0.8.7
 	// (type:"image" now returns 400; images are website-upload-only).
-	CreatePost(content, title, slug string, topics []string, isPublic, isNSFW, repliesDisabled bool, contentWarning string, attachment *model.Attachment) (model.Post, error)
+	// event, if non-nil, attaches an event (API v0.9.5).
+	CreatePost(content, title, slug string, topics []string, isPublic, isNSFW, repliesDisabled bool, contentWarning string, attachment *model.Attachment, event *model.Event) (model.Post, error)
 	// GetPost fetches a single post by ID (used when jumping from a notification).
 	GetPost(postID string) (model.Post, error)
 	// GetPostBySlug fetches a single post by its author's username and per-author
@@ -152,7 +153,8 @@ type Client interface {
 	GetGuildPosts(slug string, cursor string) ([]model.Post, string, error)
 	// CreateGuildPost creates a new thread in a guild. Caller must be a member.
 	// postSlug is optional; pass empty string for server-generated slug.
-	CreateGuildPost(slug, content, title, postSlug string, topics []string) (model.Post, error)
+	// event, if non-nil, attaches an event.
+	CreateGuildPost(slug, content, title, postSlug string, topics []string, event *model.Event) (model.Post, error)
 	// GetGuildMembers returns paginated members for a guild, oldest-joined first.
 	// Pass empty cursor for first page; use returned cursor for next page.
 	GetGuildMembers(slug, cursor string) ([]model.GuildMember, string, error)
@@ -184,6 +186,13 @@ type Client interface {
 	// UnwatchPost unsubscribes the user from the given thread.
 	UnwatchPost(postID string) error
 
+	// Events — attendance (API v0.9.5). Attend and Unattend return the new
+	// status. GetAttendees is cursor-paginated, earliest first.
+	GetAttendance(postID string) (model.Attendance, error)
+	Attend(postID string) (model.Attendance, error)
+	Unattend(postID string) (model.Attendance, error)
+	GetAttendees(postID, cursor string) ([]model.Attendee, string, error)
+
 	// Posts — deletion.
 	// DeletePost soft-deletes a post owned by the authenticated user.
 	DeletePost(postID string) error
@@ -195,7 +204,9 @@ type Client interface {
 	// false leaves any existing attachments untouched; true replaces them
 	// wholesale with attachments (the caller is responsible for including
 	// anything it wants kept, e.g. an unrelated audio attachment).
-	EditPost(postID, content, title string, topics []string, isPublic, isNSFW bool, contentWarning string, attachments []model.Attachment, attachmentTouched bool) error
+	// eventTouched works the same way for the event: false leaves it alone,
+	// true replaces it with event, or removes it when event is nil.
+	EditPost(postID, content, title string, topics []string, isPublic, isNSFW bool, contentWarning string, attachments []model.Attachment, attachmentTouched bool, event *model.Event, eventTouched bool) error
 
 	// Replies — deletion.
 	// DeleteReply soft-deletes a reply owned by the authenticated user.

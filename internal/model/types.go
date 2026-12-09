@@ -88,6 +88,35 @@ type Post struct {
 	CreatedAt       time.Time
 	EditedAt        time.Time // zero value means never edited
 	Attachments     []Attachment
+	Event           *Event // nil = no event
+}
+
+// Event is the optional event an entry or guild thread carries (API v0.9.5).
+// UTCOffsetMinutes is the author's fixed offset, east positive; StartAt and
+// EndAt are absolute instants, EndAt zero when the event has no end.
+type Event struct {
+	Title            string
+	Location         string
+	Link             string
+	StartAt          time.Time
+	EndAt            time.Time
+	UTCOffsetMinutes int
+}
+
+// Attendance maps to GET/POST/DELETE /v1/posts/:id/attend. Open is whether
+// the viewer can still attend: until EndAt, or StartAt when there is no end.
+type Attendance struct {
+	PostID         string
+	Attending      bool
+	AttendeesCount int
+	Open           bool
+}
+
+// Attendee is one row of GET /v1/posts/:id/attendees.
+type Attendee struct {
+	UserID    string
+	Username  string
+	CreatedAt time.Time
 }
 
 // Reply maps to the reply shape returned by GET /v1/posts/:id/replies.
@@ -327,18 +356,20 @@ type Notification struct {
 	CreatedAt            time.Time
 	Actor                NotificationActor
 	TargetID             string
-	TargetType           string // "post", "reply", or ""
-	ReplyID              string // populated for reply/thread_reply; the specific reply to highlight
-	ThreadAuthorUsername string // set for thread_reply; the original thread's author
-	GuildName            string // guild display name (seen on guild_new_thread)
-	GuildSlug            string // guild handle from metadata.guildSlug; set on guild reply/post notifications (with isGuildThread)
-	PostSlug             string // slug of the target post; enables deep-link and richer descriptions (v0.7+)
-	PostAuthorUsername   string // author of the target post; used with PostSlug for navigation (v0.7+)
-	PostContent          string // non-empty for post_mention; the text that mentioned you (v0.7+)
-	ReplyContent         string // non-empty for reply_mention; the reply text that mentioned you (v0.7+)
-	RoomSlug             string // chat_mention: metadata.roomSlug; the cIRC room to jump to
-	RoomName             string // chat_mention: metadata.roomName; display name of the room
-	MessageContent       string // non-empty for chat_mention; the chat message that mentioned you
-	Reason               string // explains system-only notifications (bans, cooldowns, rate-limit warnings, role changes, v0.8.5+); empty for actor-driven types
-	MatchedKeyword       string // non-empty for keyword_match; the configured keyword that was found
+	TargetType           string    // "post", "reply", or ""
+	ReplyID              string    // populated for reply/thread_reply; the specific reply to highlight
+	ThreadAuthorUsername string    // set for thread_reply; the original thread's author
+	GuildName            string    // guild display name (seen on guild_new_thread)
+	GuildSlug            string    // guild handle from metadata.guildSlug; set on guild reply/post notifications (with isGuildThread)
+	PostSlug             string    // slug of the target post; enables deep-link and richer descriptions (v0.7+)
+	PostAuthorUsername   string    // author of the target post; used with PostSlug for navigation (v0.7+)
+	PostContent          string    // non-empty for post_mention; the text that mentioned you (v0.7+)
+	ReplyContent         string    // non-empty for reply_mention; the reply text that mentioned you (v0.7+)
+	RoomSlug             string    // chat_mention: metadata.roomSlug; the cIRC room to jump to
+	RoomName             string    // chat_mention: metadata.roomName; display name of the room
+	MessageContent       string    // non-empty for chat_mention; the chat message that mentioned you
+	Reason               string    // explains system-only notifications (bans, cooldowns, rate-limit warnings, role changes, v0.8.5+); empty for actor-driven types
+	MatchedKeyword       string    // non-empty for keyword_match; the configured keyword that was found
+	EventTitle           string    // event_*: metadata.eventTitle
+	EventStartAt         time.Time // event_*: metadata.eventStartAt (epoch ms); zero if absent
 }

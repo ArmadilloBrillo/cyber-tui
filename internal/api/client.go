@@ -192,6 +192,39 @@ type wirePost struct {
 	CreatedAt       apiTimestamp     `json:"createdAt"`
 	EditedAt        apiTimestamp     `json:"editedAt"`
 	Attachments     []wireAttachment `json:"attachments"`
+	Event           *wireEvent       `json:"event"`
+}
+
+type wireEvent struct {
+	Title            string       `json:"title"`
+	Location         string       `json:"location"`
+	Link             string       `json:"link"`
+	StartAt          apiTimestamp `json:"startAt"`
+	EndAt            apiTimestamp `json:"endAt"`
+	UTCOffsetMinutes int          `json:"utcOffsetMinutes"`
+}
+
+// eventRequest is the outgoing event shape; times are sent as RFC 3339 UTC.
+type eventRequest struct {
+	Title            string `json:"title"`
+	Location         string `json:"location,omitempty"`
+	Link             string `json:"link,omitempty"`
+	StartAt          string `json:"startAt"`
+	EndAt            string `json:"endAt,omitempty"`
+	UTCOffsetMinutes int    `json:"utcOffsetMinutes"`
+}
+
+type wireAttendance struct {
+	PostID         string `json:"postId"`
+	Attending      bool   `json:"attending"`
+	AttendeesCount int    `json:"attendeesCount"`
+	Open           bool   `json:"open"`
+}
+
+type wireAttendee struct {
+	UserID    string       `json:"userId"`
+	Username  string       `json:"username"`
+	CreatedAt apiTimestamp `json:"createdAt"`
 }
 
 type wireUser struct {
@@ -314,10 +347,11 @@ type wireGuildMembership struct {
 }
 
 type createGuildPostRequest struct {
-	Content string   `json:"content"`
-	Title   string   `json:"title,omitempty"`
-	Topics  []string `json:"topics"`
-	Slug    string   `json:"slug,omitempty"`
+	Content string        `json:"content"`
+	Title   string        `json:"title,omitempty"`
+	Topics  []string      `json:"topics"`
+	Slug    string        `json:"slug,omitempty"`
+	Event   *eventRequest `json:"event,omitempty"`
 }
 
 type createBookmarkRequest struct {
@@ -373,6 +407,7 @@ type createPostRequest struct {
 	RepliesDisabled bool             `json:"repliesDisabled,omitempty"`
 	Slug            string           `json:"slug,omitempty"`
 	Attachments     []wireAttachment `json:"attachments,omitempty"`
+	Event           *eventRequest    `json:"event,omitempty"`
 }
 
 type createPostResponseData struct {
@@ -386,7 +421,9 @@ type createPostResponseData struct {
 // Attachments is a pointer for the same reason omitempty doesn't work for
 // Title: nil means "don't touch existing attachments" (omitted from the
 // JSON), while a non-nil pointer — even to an empty slice — is sent as-is,
-// replacing them (per the API: "Send [] to remove them").
+// replacing them (per the API: "Send [] to remove them"). Event needs a third
+// state too: omitted (untouched), an object (replace), or null (remove), so
+// it is pre-encoded and omitted when empty.
 type editPostRequest struct {
 	Content        string            `json:"content"`
 	Title          string            `json:"title"`
@@ -395,6 +432,7 @@ type editPostRequest struct {
 	IsNSFW         bool              `json:"isNSFW"`
 	ContentWarning string            `json:"contentWarning"`
 	Attachments    *[]wireAttachment `json:"attachments,omitempty"`
+	Event          json.RawMessage   `json:"event,omitempty"`
 }
 
 type editReplyRequest struct {
@@ -423,6 +461,8 @@ type wireNotificationMetadata struct {
 	RoomSlug       string `json:"roomSlug"`
 	RoomName       string `json:"roomName"`
 	MessageContent string `json:"messageContent"`
+	EventTitle     string `json:"eventTitle"`
+	EventStartAt   int64  `json:"eventStartAt"`
 }
 
 type wireNotification struct {
@@ -1036,6 +1076,7 @@ func wirePostToModel(w wirePost) model.Post {
 		CreatedAt:       t,
 		EditedAt:        parseTime(string(w.EditedAt)),
 		Attachments:     wireAttachmentsToModel(w.Attachments),
+		Event:           wireEventToModel(w.Event),
 	}
 }
 
@@ -1184,7 +1225,57 @@ func wireNotificationToModel(w wireNotification) model.Notification {
 		RoomName:             w.Metadata.RoomName,
 		MessageContent:       w.Metadata.MessageContent,
 		Reason:               w.Reason,
+		EventTitle:           w.Metadata.EventTitle,
+		EventStartAt:         unixMilliOrZero(w.Metadata.EventStartAt),
 	}
+}
+
+func unixMilliOrZero(ms int64) time.Time {
+	if ms == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms).UTC()
+}
+
+func wireEventToModel(w *wireEvent) *model.Event {
+	if w == nil {
+		return nil
+	}
+	return &model.Event{
+		Title:            w.Title,
+		Location:         w.Location,
+		Link:             w.Link,
+		StartAt:          parseTime(string(w.StartAt)),
+		EndAt:            parseTime(string(w.EndAt)),
+		UTCOffsetMinutes: w.UTCOffsetMinutes,
+	}
+}
+
+func eventRequestFromModel(e *model.Event) *eventRequest {
+	if e == nil {
+		return nil
+	}
+	r := &eventRequest{
+		Title:            e.Title,
+		Location:         e.Location,
+		Link:             e.Link,
+		StartAt:          e.StartAt.UTC().Format(time.RFC3339),
+		UTCOffsetMinutes: e.UTCOffsetMinutes,
+	}
+	if !e.EndAt.IsZero() {
+		r.EndAt = e.EndAt.UTC().Format(time.RFC3339)
+	}
+	return r
+}
+
+func wireAttendanceToModel(w wireAttendance) model.Attendance {
+	sanitize.Strings(&w)
+	return model.Attendance{PostID: w.PostID, Attending: w.Attending, AttendeesCount: w.AttendeesCount, Open: w.Open}
+}
+
+func wireAttendeeToModel(w wireAttendee) model.Attendee {
+	sanitize.Strings(&w)
+	return model.Attendee{UserID: w.UserID, Username: w.Username, CreatedAt: parseTime(string(w.CreatedAt))}
 }
 
 func wireTopicToModel(w wireTopic) model.Topic {
@@ -1374,7 +1465,7 @@ func (c *HTTPClient) GetPostReplies(postID string) ([]model.Reply, error) {
 	return all, nil
 }
 
-func (c *HTTPClient) CreatePost(content, title, slug string, topics []string, isPublic, isNSFW, repliesDisabled bool, contentWarning string, attachment *model.Attachment) (model.Post, error) {
+func (c *HTTPClient) CreatePost(content, title, slug string, topics []string, isPublic, isNSFW, repliesDisabled bool, contentWarning string, attachment *model.Attachment, event *model.Event) (model.Post, error) {
 	var attachments []wireAttachment
 	if attachment != nil {
 		attachments = []wireAttachment{wireAttachmentFromModel(*attachment)}
@@ -1389,6 +1480,7 @@ func (c *HTTPClient) CreatePost(content, title, slug string, topics []string, is
 		RepliesDisabled: repliesDisabled,
 		Slug:            slug,
 		Attachments:     attachments,
+		Event:           eventRequestFromModel(event),
 	})
 	if err != nil {
 		return model.Post{}, err
@@ -1408,10 +1500,11 @@ func (c *HTTPClient) CreatePost(content, title, slug string, topics []string, is
 		IsNSFW:          isNSFW,
 		ContentWarning:  contentWarning,
 		RepliesDisabled: repliesDisabled,
+		Event:           event,
 	}, nil
 }
 
-func (c *HTTPClient) EditPost(postID, content, title string, topics []string, isPublic, isNSFW bool, contentWarning string, attachments []model.Attachment, attachmentTouched bool) error {
+func (c *HTTPClient) EditPost(postID, content, title string, topics []string, isPublic, isNSFW bool, contentWarning string, attachments []model.Attachment, attachmentTouched bool, event *model.Event, eventTouched bool) error {
 	var wireAttachments *[]wireAttachment
 	if attachmentTouched {
 		list := make([]wireAttachment, len(attachments))
@@ -1419,6 +1512,14 @@ func (c *HTTPClient) EditPost(postID, content, title string, topics []string, is
 			list[i] = wireAttachmentFromModel(a)
 		}
 		wireAttachments = &list
+	}
+	var wireEvent json.RawMessage
+	if eventTouched {
+		b, err := json.Marshal(eventRequestFromModel(event)) // nil event marshals to null: remove
+		if err != nil {
+			return err
+		}
+		wireEvent = b
 	}
 	_, err := c.doJSON("PATCH", "/v1/posts/"+url.PathEscape(postID), editPostRequest{
 		Content:        content,
@@ -1428,6 +1529,7 @@ func (c *HTTPClient) EditPost(postID, content, title string, topics []string, is
 		IsNSFW:         isNSFW,
 		ContentWarning: contentWarning,
 		Attachments:    wireAttachments,
+		Event:          wireEvent,
 	})
 	return err
 }
@@ -1725,6 +1827,38 @@ func (c *HTTPClient) UnwatchPost(postID string) error {
 	return err
 }
 
+func (c *HTTPClient) GetAttendance(postID string) (model.Attendance, error) {
+	return c.attendance("GET", postID)
+}
+
+func (c *HTTPClient) Attend(postID string) (model.Attendance, error) {
+	return c.attendance("POST", postID)
+}
+
+func (c *HTTPClient) Unattend(postID string) (model.Attendance, error) {
+	return c.attendance("DELETE", postID)
+}
+
+func (c *HTTPClient) attendance(method, postID string) (model.Attendance, error) {
+	env, err := c.doRequest(method, "/v1/posts/"+url.PathEscape(postID)+"/attend", nil)
+	if err != nil {
+		return model.Attendance{}, err
+	}
+	var w wireAttendance
+	if err := json.Unmarshal(env.Data, &w); err != nil {
+		return model.Attendance{}, err
+	}
+	return wireAttendanceToModel(w), nil
+}
+
+func (c *HTTPClient) GetAttendees(postID, cursor string) ([]model.Attendee, string, error) {
+	path := "/v1/posts/" + url.PathEscape(postID) + "/attendees?limit=50"
+	if cursor != "" {
+		path += "&cursor=" + url.QueryEscape(cursor)
+	}
+	return fetchPage(c, path, wireAttendeeToModel)
+}
+
 func (c *HTTPClient) Poke(username string) error {
 	_, err := c.doRequest("POST", "/v1/users/"+url.PathEscape(username)+"/poke", nil)
 	return err
@@ -1882,7 +2016,7 @@ func (c *HTTPClient) PromoteGuild(slug string) (string, error) {
 	return data.Role, nil
 }
 
-func (c *HTTPClient) CreateGuildPost(slug, content, title, postSlug string, topics []string) (model.Post, error) {
+func (c *HTTPClient) CreateGuildPost(slug, content, title, postSlug string, topics []string, event *model.Event) (model.Post, error) {
 	if topics == nil {
 		topics = []string{}
 	}
@@ -1891,6 +2025,7 @@ func (c *HTTPClient) CreateGuildPost(slug, content, title, postSlug string, topi
 		Title:   title,
 		Topics:  topics,
 		Slug:    postSlug,
+		Event:   eventRequestFromModel(event),
 	})
 	if err != nil {
 		return model.Post{}, err
@@ -1908,6 +2043,7 @@ func (c *HTTPClient) CreateGuildPost(slug, content, title, postSlug string, topi
 		Topics:        topics,
 		GuildSlug:     slug,
 		IsGuildThread: true,
+		Event:         event,
 	}, nil
 }
 
