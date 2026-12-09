@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -331,6 +332,9 @@ func (l TabsLayout) screenHints(a *App) []hint {
 			if a.feed.ComposePanelActive() && !a.feed.ComposeEditing() {
 				h = append(h, hint{"Ctrl+d", "to journal"})
 			}
+			if a.eventTargetActive() {
+				h = append(h, hint{"Ctrl+e", "event"})
+			}
 			return append(h, hint{"Esc", "cancel"})
 		}
 		hints := []hint{{"↑↓", "navigate"}, {"enter", "open"}}
@@ -344,6 +348,9 @@ func (l TabsLayout) screenHints(a *App) []hint {
 		return append(hints, more)
 	case screenPostDetail:
 		if a.postDetail.ComposeActive() {
+			if a.eventTargetActive() {
+				return []hint{{"Ctrl+s", "send"}, {"Ctrl+e", "event"}, {"Esc", "cancel"}}
+			}
 			return []hint{{"Ctrl+s", "send"}, {"Esc", "cancel"}}
 		}
 		hints := []hint{{"↑↓", "navigate"}}
@@ -380,7 +387,7 @@ func (l TabsLayout) screenHints(a *App) []hint {
 		return []hint{{"↑↓", "navigate"}, {"enter", "open"}, {"d", "delete"}, more}
 	case screenGuilds:
 		if a.guilds.ComposeActive() {
-			return []hint{{"tab", "cycle"}, {"Ctrl+s", "send"}, {"Esc", "cancel"}}
+			return []hint{{"tab", "cycle"}, {"Ctrl+s", "send"}, {"Ctrl+e", "event"}, {"Esc", "cancel"}}
 		}
 		if a.guilds.IsBrowsingMembers() {
 			return []hint{{"↑↓", "navigate"}, {"enter", "view profile"}, {"esc", "back"}, more}
@@ -479,12 +486,68 @@ func (l TabsLayout) renderAttachURLPrompt(a App) string {
 	return a.attachURLPrompt.View()
 }
 
+// Help modal frame: border (2 cols, 2 rows) + padding (2 cols); title and a
+// blank line above the scrolling rows; a blank line, the footer and the
+// version line below them.
+const (
+	helpKeyCol      = 14
+	helpChromeCols  = 4
+	helpChromeRows  = 2 + 2 + 3
+	helpMinDescCols = 10
+)
+
+// helpVisibleRows is how many scrolling rows fit the terminal; 0 means no
+// size is known yet, so nothing is capped.
+func helpVisibleRows(a App) int {
+	if a.height <= 0 {
+		return 0
+	}
+	return max(a.height-helpChromeRows, 1)
+}
+
+// helpMaxScroll is the largest scroll offset for the current content and
+// terminal size. Built from the same rows the modal renders, so the key
+// handler clamps to what is actually on screen.
+func helpMaxScroll(a App) int {
+	vis := helpVisibleRows(a)
+	if vis == 0 {
+		return 0
+	}
+	return max(len(TabsLayout{}.helpLines(a))-vis, 0)
+}
+
 func (l TabsLayout) renderHelpModal(a App) string {
-	title := theme.Title.Render("shortcuts")
+	lines := l.helpLines(a)
+	footer := "esc close"
+	if vis := helpVisibleRows(a); vis > 0 && len(lines) > vis {
+		off := min(max(a.helpScroll, 0), len(lines)-vis)
+		footer = fmt.Sprintf("esc close · ↑↓ scroll · %d-%d/%d", off+1, off+vis, len(lines))
+		lines = lines[off : off+vis]
+	}
+	body := lipgloss.JoinVertical(lipgloss.Left,
+		theme.Title.Render("shortcuts"),
+		"",
+		strings.Join(lines, "\n"),
+		"",
+		theme.Subtle.Render(footer),
+		renderedVersionLine,
+	)
+	return theme.ActiveBorder.Render(body)
+}
+
+// helpLines builds the help modal's scrolling rows (the global and screen
+// sections), with descriptions wrapped under themselves when the terminal
+// is too narrow for them.
+func (l TabsLayout) helpLines(a App) []string {
 	sectionStyle := theme.Subtle.Bold(true)
+	descW := a.width - helpChromeCols - helpKeyCol
 	row := func(key, desc string) string {
-		k := theme.Highlight.Render(fmt.Sprintf("%-14s", key))
-		return lipgloss.JoinHorizontal(lipgloss.Top, k, theme.Subtle.Render(desc))
+		k := theme.Highlight.Render(fmt.Sprintf("%-*s", helpKeyCol, key))
+		d := theme.Subtle
+		if a.width > 0 && descW >= helpMinDescCols && lipgloss.Width(desc) > descW {
+			d = d.Width(descW)
+		}
+		return lipgloss.JoinHorizontal(lipgloss.Top, k, d.Render(desc))
 	}
 
 	globalRows := append([]string{
@@ -508,7 +571,11 @@ func (l TabsLayout) renderHelpModal(a App) string {
 
 	section := func(title string, extra ...string) string {
 		parts := append([]string{sectionStyle.Render(title)}, hintRows(l.screenHints(&a), row)...)
-		parts = append(parts, extra...)
+		for _, e := range extra {
+			if !slices.Contains(parts, e) {
+				parts = append(parts, e)
+			}
+		}
 		return lipgloss.JoinVertical(lipgloss.Left, parts...)
 	}
 
@@ -520,7 +587,11 @@ func (l TabsLayout) renderHelpModal(a App) string {
 			if a.feed.ComposeEditing() {
 				toggles = "tick public / nsfw / bork"
 			}
-			localSection = section("feed (compose)", row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break"), row("tab, space", toggles))
+			rows := []string{row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break"), row("tab, space", toggles)}
+			if a.eventTargetActive() {
+				rows = append(rows, row("ctrl+e", "event"))
+			}
+			localSection = section("feed (compose)", rows...)
 		} else {
 			localSection = section("feed",
 				row("p", "view profile"),
@@ -531,7 +602,11 @@ func (l TabsLayout) renderHelpModal(a App) string {
 		}
 	case screenPostDetail:
 		if a.postDetail.ComposeActive() {
-			localSection = section("post detail (compose)", row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break"))
+			rows := []string{row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break")}
+			if a.eventTargetActive() {
+				rows = append(rows, row("ctrl+e", "event"))
+			}
+			localSection = section("post detail (compose)", rows...)
 		} else {
 			localSection = section("post detail",
 				row("Enter", "reveal CW post"),
@@ -539,6 +614,8 @@ func (l TabsLayout) renderHelpModal(a App) string {
 				row("e", "edit own, <5min"),
 				row("p", "view profile"),
 				row("c", "message"),
+				row("a", "attend event"),
+				row("A", "who's attending"),
 			)
 		}
 	case screenProfile:
@@ -573,7 +650,7 @@ func (l TabsLayout) renderHelpModal(a App) string {
 		localSection = section("bookmarks")
 	case screenGuilds:
 		if a.guilds.ComposeActive() {
-			localSection = section("guilds (compose)", row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break"))
+			localSection = section("guilds (compose)", row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break"), row("ctrl+e", "event"))
 		} else if a.guilds.IsBrowsingMembers() {
 			localSection = section("guilds (members)", row("enter", "view profile"))
 		} else if a.guilds.IsBrowsingGuild() {
@@ -613,17 +690,13 @@ func (l TabsLayout) renderHelpModal(a App) string {
 		}
 	}
 
-	body := lipgloss.JoinVertical(lipgloss.Left,
-		title,
-		"",
-		globalSection,
-		"",
-		localSection,
-		"",
-		theme.Subtle.Render("any key · close"),
-		renderedVersionLine,
-	)
-	return theme.ActiveBorder.Render(body)
+	return strings.Split(lipgloss.JoinVertical(lipgloss.Left, globalSection, "", localSection), "\n")
+}
+
+func (l TabsLayout) renderQuitConfirm(_ App) string {
+	return theme.ActiveBorder.Render(theme.Highlight.Render("Quit cyber-tui?") + "  " +
+		theme.Base.Render("[y]es") + "  " +
+		theme.Subtle.Render("[n]o / esc"))
 }
 
 func (l TabsLayout) renderURLPicker(a App) string {
@@ -655,6 +728,10 @@ func (l TabsLayout) renderIconPicker(a App) string {
 
 func (l TabsLayout) renderSongPrompt(a App) string {
 	return a.songPrompt.View()
+}
+
+func (l TabsLayout) renderEventPrompt(a App) string {
+	return a.eventPrompt.View()
 }
 
 func (l TabsLayout) renderKeywordEditor(a App) string {

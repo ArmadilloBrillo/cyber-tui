@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/ragnar/cyber-tui/internal/model"
 	"github.com/ragnar/cyber-tui/internal/ui/markdown"
 	"github.com/ragnar/cyber-tui/internal/ui/theme"
@@ -166,6 +167,15 @@ type PostDetailModel struct {
 	// computed once in SetPost rather than on every keystroke/render. Nil
 	// means no theme block was detected.
 	postTheme *theme.Palette
+
+	// Event attendance. attendance is nil until App's one GET /attend per
+	// opened post resolves; attendanceRequested stops App issuing it twice.
+	attendance          *model.Attendance
+	attendanceRequested bool
+	attendPending       bool
+	attendPrev          *model.Attendance // value before the optimistic toggle, restored on failure
+	attendeesOpen       bool
+	attendees           []model.Attendee // nil until loaded
 }
 
 func NewPostDetailModel() PostDetailModel {
@@ -186,6 +196,7 @@ func (m PostDetailModel) SetPost(post model.Post) PostDetailModel {
 	m.selectedReply = -1 // post itself is selected by default
 	m.loading = true
 	m.err = nil
+	m = m.resetAttendance()
 	if p, ok := theme.ParsePost(post.Content); ok {
 		m.postTheme = &p
 	} else {
@@ -253,7 +264,83 @@ func (m PostDetailModel) Close() PostDetailModel {
 	m.confirming = pdConfirmNone
 	m.flagPrompt = NewFlagPrompt()
 	m.flagTargetPostID, m.flagTargetReplyID = "", ""
+	return m.resetAttendance()
+}
+
+func (m PostDetailModel) resetAttendance() PostDetailModel {
+	m.attendance, m.attendPrev, m.attendees = nil, nil, nil
+	m.attendanceRequested, m.attendPending, m.attendeesOpen = false, false, false
 	return m
+}
+
+// NeedsAttendance reports whether App should fetch the open post's
+// attendance: it has an event, the user is logged in, and it has not been
+// requested since the post was opened.
+func (m PostDetailModel) NeedsAttendance() bool {
+	return m.post.Event != nil && m.currentUsername != "" && !m.attendanceRequested
+}
+
+// MarkAttendanceRequested records that App has issued the attendance fetch.
+func (m PostDetailModel) MarkAttendanceRequested() PostDetailModel {
+	m.attendanceRequested = true
+	return m
+}
+
+// SetAttendance adopts a server attendance status for postID, ending any
+// pending toggle. Ignored when postID is no longer the open post.
+func (m PostDetailModel) SetAttendance(postID string, att model.Attendance) PostDetailModel {
+	if postID != m.post.ID {
+		return m
+	}
+	m.attendance, m.attendPrev, m.attendPending = &att, nil, false
+	return m.refreshIfReady()
+}
+
+// AttendFailed reverts the optimistic toggle for postID. closed marks
+// attendance as closed (a 409) so the box shows the closed state until the
+// re-fetch lands, rather than flashing back to "[a] attend".
+func (m PostDetailModel) AttendFailed(postID string, closed bool) PostDetailModel {
+	if postID != m.post.ID || !m.attendPending {
+		return m
+	}
+	m.attendance, m.attendPrev, m.attendPending = m.attendPrev, nil, false
+	if closed && m.attendance != nil {
+		att := *m.attendance
+		att.Open = false
+		m.attendance = &att
+	}
+	return m.refreshIfReady()
+}
+
+// AttendeesOpen reports whether the attendee list is shown, so App knows to
+// refresh it after a successful attend toggle.
+func (m PostDetailModel) AttendeesOpen() bool { return m.attendeesOpen }
+
+// SetAttendees fills the attendee list for postID. On err the list closes;
+// App reports the error.
+func (m PostDetailModel) SetAttendees(postID string, list []model.Attendee, err error) PostDetailModel {
+	if postID != m.post.ID {
+		return m
+	}
+	if err != nil {
+		m.attendeesOpen, m.attendees = false, nil
+	} else {
+		m.attendees = append([]model.Attendee{}, list...)
+	}
+	return m.refreshIfReady()
+}
+
+func (m PostDetailModel) refreshIfReady() PostDetailModel {
+	if m.ready {
+		m = m.refreshContent()
+	}
+	return m
+}
+
+// eventKeysEnabled reports whether 'a'/'A' can act: the post has an event
+// that is visible (not behind an unrevealed CW) and the user is logged in.
+func (m PostDetailModel) eventKeysEnabled() bool {
+	return m.post.Event != nil && m.currentUsername != "" && !cwGated(m.post, m.cwRevealed || m.revealCW)
 }
 
 func (m PostDetailModel) SetReplies(replies []model.Reply) PostDetailModel {
@@ -358,6 +445,21 @@ func (m PostDetailModel) SetEditPanelAudioAttachment(a model.Attachment) PostDet
 	return m
 }
 
+// EditPanelEvent returns the edit panel's pending event and the post's
+// saved event.
+func (m PostDetailModel) EditPanelEvent() (pending, original *model.Event) {
+	return m.editPanel.PendingEvent(), m.editPanel.OriginalEvent()
+}
+
+// SetEditPanelEvent sets or (nil) removes the edit panel's pending event.
+func (m PostDetailModel) SetEditPanelEvent(e *model.Event) PostDetailModel {
+	m.editPanel = m.editPanel.SetPendingEvent(e)
+	if m.ready {
+		m.viewport.Height = m.viewportHeight()
+	}
+	return m
+}
+
 func (m PostDetailModel) SetError(err error) PostDetailModel {
 	m.err = err
 	m.loading = false
@@ -402,7 +504,7 @@ func (m PostDetailModel) CanEditSelected() bool {
 // ApplyPostEdit overwrites the edited fields of the open post after a
 // successful PATCH. Attachments is only applied when attachmentsTouched —
 // see FeedModel.ApplyPostEdit's doc comment for why.
-func (m PostDetailModel) ApplyPostEdit(content, title, contentWarning string, topics []string, isPublic, isNSFW bool, editedAt time.Time, attachments []model.Attachment, attachmentsTouched bool) PostDetailModel {
+func (m PostDetailModel) ApplyPostEdit(content, title, contentWarning string, topics []string, isPublic, isNSFW bool, editedAt time.Time, attachments []model.Attachment, attachmentsTouched bool, event *model.Event, eventTouched bool) PostDetailModel {
 	m.post.Content = content
 	m.post.Title = title
 	m.post.ContentWarning = contentWarning
@@ -413,6 +515,13 @@ func (m PostDetailModel) ApplyPostEdit(content, title, contentWarning string, to
 	if attachmentsTouched {
 		m.post.Attachments = attachments
 	}
+	if eventTouched {
+		m.post.Event = event
+		// A reschedule can close or reopen attendance; refetch rather than
+		// keep showing the pre-edit status.
+		m = m.resetAttendance()
+	}
+	m.post.Topics = withEventsTopic(topics, m.post.Event)
 	if m.ready {
 		m = m.refreshContent()
 	}
@@ -653,12 +762,13 @@ func (m PostDetailModel) Update(msg tea.Msg) (PostDetailModel, tea.Cmd) {
 			attachmentTouched := m.editPanel.AttachmentTouched()
 			audioAttachment := m.editPanel.PendingAudio()
 			otherAttachments := m.editPanel.OtherAttachments()
+			event, eventTouched := m.editPanel.PendingEvent(), m.editPanel.EventTouched()
 			m.editPanel = m.editPanel.Close()
 			if m.ready {
 				m.viewport.Height = m.viewportHeight()
 			}
 			return m, func() tea.Msg {
-				return SubmitPostEditMsg{PostID: postID, Content: content, Title: title, ContentWarning: contentWarning, Topics: topics, IsPublic: isPublic, IsNSFW: isNSFW, AttachmentTouched: attachmentTouched, AudioAttachment: audioAttachment, OtherAttachments: otherAttachments}
+				return SubmitPostEditMsg{PostID: postID, Content: content, Title: title, ContentWarning: contentWarning, Topics: topics, IsPublic: isPublic, IsNSFW: isNSFW, AttachmentTouched: attachmentTouched, AudioAttachment: audioAttachment, OtherAttachments: otherAttachments, Event: event, EventTouched: eventTouched}
 			}
 		}
 		content := msg.Content
@@ -847,6 +957,36 @@ func (m PostDetailModel) Update(msg tea.Msg) (PostDetailModel, tea.Cmd) {
 			var cmd tea.Cmd
 			m, cmd = m.OpenCompose()
 			return m, cmd
+		case "a":
+			// Before the first fetch the current state is unknown, so a blind
+			// toggle could stop an attendance the user wanted.
+			if !m.eventKeysEnabled() || m.post.AuthorUsername == m.currentUsername || m.attendance == nil || m.attendPending || !m.attendance.Open {
+				return m, nil
+			}
+			prev := *m.attendance
+			next := prev
+			next.Attending = !prev.Attending
+			if next.Attending {
+				next.AttendeesCount++
+			} else if next.AttendeesCount > 0 {
+				next.AttendeesCount--
+			}
+			m.attendPrev, m.attendance, m.attendPending = &prev, &next, true
+			m = m.refreshIfReady()
+			postID, attend := m.post.ID, next.Attending
+			return m, func() tea.Msg { return ToggleAttendMsg{PostID: postID, Attend: attend} }
+		case "A":
+			if !m.eventKeysEnabled() {
+				return m, nil
+			}
+			m.attendeesOpen = !m.attendeesOpen
+			m.attendees = nil // refetch on every open so attend/unattend and others' changes show
+			m = m.refreshIfReady()
+			if m.attendeesOpen {
+				postID := m.post.ID
+				return m, func() tea.Msg { return FetchAttendeesMsg{PostID: postID} }
+			}
+			return m, nil
 		case "T":
 			if p := m.currentTheme(); p != nil {
 				return m, func() tea.Msg { return PreviewPostThemeMsg{Palette: *p} }
@@ -1042,7 +1182,7 @@ func (m PostDetailModel) renderFullPost(selected bool) (string, []postImageSlot)
 	left := lipgloss.JoinHorizontal(lipgloss.Top,
 		theme.Highlight.Render("@"+m.post.AuthorUsername),
 		theme.Subtle.Render("  "+displayTime(m.post.CreatedAt, m.location(), m.timeDisplayFormat, false)+editedSuffix(m.post.EditedAt)),
-	) + imageIcon(m.post.Attachments, m.post.Content) + audioIcon(m.post.Attachments) + bookmarkIcon(postBookmarked) + watchIcon(postWatched)
+	) + imageIcon(m.post.Attachments, m.post.Content) + audioIcon(m.post.Attachments) + eventIcon(m.post.Event) + bookmarkIcon(postBookmarked) + watchIcon(postWatched)
 	header := left
 
 	// Badges line: guild indicator, nsfw, public — omitted when none apply.
@@ -1081,6 +1221,9 @@ func (m PostDetailModel) renderFullPost(selected bool) (string, []postImageSlot)
 		body, imgSlots = m.renderBodyWithInlineImage(m.post.Content, innerWidth, 1+lipgloss.Height(lipgloss.JoinVertical(lipgloss.Left, rows...)))
 		if att := renderAttachments(m.post.Attachments); att != "" {
 			body = body + "\n" + att
+		}
+		if m.post.Event != nil && innerWidth > 0 {
+			body = body + "\n\n" + m.renderEventBox(innerWidth, timeNow())
 		}
 	}
 
@@ -1127,6 +1270,98 @@ func (m PostDetailModel) renderBodyWithInlineImage(content string, innerWidth, l
 	}
 	lines, slots := spliceInlineImageBands(strings.Split(rendered, "\n"), hits, lineBase)
 	return strings.Join(lines, "\n"), slots
+}
+
+// renderEventBox renders the post's event as a bordered box width columns
+// wide: title and status in the top border, then times, location, link and
+// the attend action line, plus the attendee list when open.
+func (m PostDetailModel) renderEventBox(width int, now time.Time) string {
+	e := *m.post.Event
+
+	when := FormatEventTime(e.StartAt, e.UTCOffsetMinutes)
+	if d := EventDuration(e); d != "" {
+		when += " · " + d
+	}
+	lines := []string{when}
+	if viewer := OffsetMinutesAt(e.StartAt, m.location()); viewer != e.UTCOffsetMinutes {
+		lines = append(lines, theme.Subtle.Render("You: "+FormatEventTime(e.StartAt, viewer)))
+	}
+	if e.Location != "" {
+		lines = append(lines, "⌖ "+e.Location)
+	}
+	if e.Link != "" {
+		link := strings.TrimPrefix(strings.TrimPrefix(e.Link, "https://"), "http://")
+		lines = append(lines, "↗ "+strings.TrimSuffix(link, "/"))
+	}
+	if m.currentUsername != "" {
+		lines = append(lines, "", m.eventActionLine(now))
+		if m.attendeesOpen {
+			switch {
+			case m.attendees == nil:
+				lines = append(lines, theme.Subtle.Render("loading attendees…"))
+			case len(m.attendees) == 0:
+				lines = append(lines, theme.Subtle.Render("no attendees yet"))
+			default:
+				names := make([]string, len(m.attendees))
+				for i, a := range m.attendees {
+					names[i] = "@" + a.Username
+				}
+				lines = append(lines, strings.Join(names, ", "))
+			}
+		}
+	}
+
+	borderColor := lipgloss.NewStyle().Foreground(theme.Border.GetBorderTopForeground())
+	status := EventStatusText(e, now)
+	title := e.Title
+	if title == "" {
+		title = "event"
+	}
+	// Fit the box to its content (border+padding = 4) or the header
+	// ("╭─ " + title + " " + fill + " " + status + " ─╮" = 9 + fill), capped at width.
+	contentW := 0
+	for _, l := range lines {
+		contentW = max(contentW, lipgloss.Width(l))
+	}
+	width = min(max(contentW+4, lipgloss.Width("◷ "+title)+lipgloss.Width(status)+9), width)
+	maxTitle := width - 8 - lipgloss.Width(status) - 1
+	title = ansi.Truncate("◷ "+title, max(maxTitle, 1), "…")
+	fill := max(width-8-lipgloss.Width(title)-lipgloss.Width(status), 1)
+	top := borderColor.Render("╭─ ") + theme.Title.Render(title) + borderColor.Render(" "+strings.Repeat("─", fill)+" ") +
+		theme.Subtle.Render(status) + borderColor.Render(" ─╮")
+
+	box := theme.Border.BorderTop(false).BorderLeft(true).BorderRight(true).BorderBottom(true).Width(width - 2).Render(strings.Join(lines, "\n"))
+	return top + "\n" + box
+}
+
+// eventActionLine is the box's last line: the attend toggle, the attendee
+// count once fetched, and the attendee-list key.
+func (m PostDetailModel) eventActionLine(now time.Time) string {
+	att := m.attendance
+	open := EventOpen(*m.post.Event, now)
+	if att != nil {
+		open = att.Open
+	}
+	if !open {
+		s := "attendance closed"
+		if att != nil {
+			s += fmt.Sprintf(" · %d went", att.AttendeesCount)
+		}
+		return theme.Subtle.Render(s)
+	}
+	var parts []string
+	if m.post.AuthorUsername != m.currentUsername {
+		if att != nil && att.Attending {
+			parts = append(parts, theme.Highlight.Render("[a] attending ✓"))
+		} else {
+			parts = append(parts, "[a] attend")
+		}
+	}
+	if att != nil {
+		parts = append(parts, theme.Subtle.Render(fmt.Sprintf("%d going", att.AttendeesCount)))
+	}
+	parts = append(parts, theme.Subtle.Render("[A] attendees"))
+	return strings.Join(parts, theme.Subtle.Render(" · "))
 }
 
 func (m PostDetailModel) renderReply(node replyNode, selected bool) (string, []postImageSlot) {

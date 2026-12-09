@@ -17,6 +17,10 @@ import (
 
 const postMaxBodyLines = 4
 
+// timeNow is time.Now, swappable in tests that need event status text to
+// change between renders.
+var timeNow = time.Now
+
 // RenderPost renders a model.Post as a bordered card matching the feed style.
 // selected controls the border colour (active vs inactive).
 // bookmarked adds a [★] badge; watched adds a [◉] badge — both in the header.
@@ -50,7 +54,7 @@ func renderPostBody(p model.Post, bookmarked bool, watched bool, width int, loc 
 	left := lipgloss.JoinHorizontal(lipgloss.Top,
 		theme.Highlight.Render("@"+p.AuthorUsername),
 		theme.Subtle.Render("  "+displayTime(p.CreatedAt, loc, timeFormat, false)+editedSuffix(p.EditedAt)),
-	) + imageIcon(p.Attachments, p.Content) + audioIcon(p.Attachments) + bookmarkIcon(bookmarked) + watchIcon(watched)
+	) + imageIcon(p.Attachments, p.Content) + audioIcon(p.Attachments) + eventIcon(p.Event) + bookmarkIcon(bookmarked) + watchIcon(watched)
 	var rightParts []string
 	switch p.RepliesCount {
 	case 1:
@@ -99,6 +103,9 @@ func renderPostBody(p model.Post, bookmarked bool, watched bool, width int, loc 
 	}
 	if p.Title != "" && !gated {
 		rows = append(rows, theme.Highlight.Render(p.Title))
+	}
+	if p.Event != nil && !gated {
+		rows = append(rows, eventCardLine(p, innerWidth, timeNow()))
 	}
 	// 1 = the card's own top border row, added by RenderPost/FeedModel.renderPost.
 	lineBase := 1 + lipgloss.Height(lipgloss.JoinVertical(lipgloss.Left, rows...))
@@ -227,6 +234,40 @@ func audioIcon(attachments []model.Attachment) string {
 		}
 	}
 	return ""
+}
+
+// eventIcon returns a ◷ icon (with leading spaces) when the post has an event, else "".
+func eventIcon(e *model.Event) string {
+	if e == nil {
+		return ""
+	}
+	return "  " + theme.Highlight.Render("◷")
+}
+
+// eventCardLine renders the one-line event summary under a card's title:
+// "◷ <title> · Thu 24 Dec 19:00 UTC+1 · in 15d 4h · <location>". The event
+// title is left out when it only repeats the post title.
+func eventCardLine(p model.Post, innerWidth int, now time.Time) string {
+	e := *p.Event
+	line := "◷ "
+	if e.Title != "" && !sameTitle(e.Title, p.Title) {
+		line += e.Title + " · "
+	}
+	line += FormatEventTimeShort(e.StartAt, e.UTCOffsetMinutes) + " · " + EventStatusText(e, now)
+	if e.Location != "" {
+		line += " · " + e.Location
+	}
+	if innerWidth > 0 {
+		line = ansi.Truncate(line, innerWidth, "…")
+	}
+	return theme.Subtle.Render(line)
+}
+
+// sameTitle compares titles loosely: real posts pair "saturday stream." with
+// an event titled "saturday stream".
+func sameTitle(a, b string) bool {
+	norm := func(s string) string { return strings.TrimRight(strings.ToLower(strings.TrimSpace(s)), ".!?…:; ") }
+	return norm(a) == norm(b)
 }
 
 // bookmarkIcon returns a ★ icon (with leading spaces) when bookmarked, else "".
@@ -703,8 +744,7 @@ func renderChatMessages(msgs []model.Message, currentUser string, loc *time.Loca
 // support; frame drives the slow/wave/glitch animated styles.
 // renderChatMessages is a thin wrapper passing 0, so its existing call sites
 // are unaffected. Unlike cIRC's renderCircMessagesStyled, this has no
-// spoiler or "art" handling — C-Mail doesn't support either yet (see the
-// plan's Trade-offs section).
+// spoiler handling; "art" is drawn verbatim inside the bubble.
 func renderChatMessagesStyled(msgs []model.Message, currentUser string, loc *time.Location, timeDisplayFormat string, viewportWidth int, frame int) string {
 	if viewportWidth < 8 {
 		viewportWidth = 80
@@ -737,6 +777,19 @@ func renderChatMessagesStyled(msgs []model.Message, currentUser string, loc *tim
 
 		displayBody := messageDisplayBody(msg)
 		attachments := renderAttachments(messageAttachments(msg))
+		// ASCII art is column-sensitive: drawn verbatim, never wrapped, and
+		// allowed past the 3/4 cap (it is up to 80 columns); lines too wide
+		// for the screen are cut instead.
+		art := slices.Contains(msg.Style, styleArt)
+		capW := maxContentW
+		if art {
+			capW = max(viewportWidth-4, 4)
+			lines := strings.Split(strings.TrimRight(msg.Body, "\n"), "\n")
+			for i, l := range lines {
+				lines[i] = ansi.Truncate(l, capW, "")
+			}
+			displayBody = strings.Join(lines, "\n")
+		}
 
 		// Natural inner width: widest of the header, each raw body line, and
 		// each attachment line, capped at max.
@@ -751,10 +804,13 @@ func renderChatMessagesStyled(msgs []model.Message, currentUser string, loc *tim
 				naturalW = w
 			}
 		}
-		naturalW = min(naturalW, maxContentW)
+		naturalW = min(naturalW, capW)
 
-		raw := hardBreaks(substituteChars(displayBody, msg.ID, msg.Style, frame))
-		body := applyAttributeStyle(strings.TrimRight(markdown.Render(raw, naturalW), "\n"), msg.Style)
+		body := displayBody
+		if !art {
+			raw := hardBreaks(substituteChars(displayBody, msg.ID, msg.Style, frame))
+			body = applyAttributeStyle(strings.TrimRight(markdown.Render(raw, naturalW), "\n"), msg.Style)
+		}
 		if slices.Contains(msg.Style, styleBlink) && !blinkVisible(frame) {
 			bodyLines := strings.Split(body, "\n")
 			for i := range bodyLines {

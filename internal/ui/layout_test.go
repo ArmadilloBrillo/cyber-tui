@@ -547,10 +547,12 @@ func (f fakeModalRenderer) renderThemePicker(a App) string     { return "" }
 func (f fakeModalRenderer) renderThemeEditor(a App) string     { return "" }
 func (f fakeModalRenderer) renderPathPrompt(a App) string      { return "" }
 func (f fakeModalRenderer) renderHelpModal(a App) string       { return "" }
+func (f fakeModalRenderer) renderQuitConfirm(a App) string     { return "" }
 func (f fakeModalRenderer) renderURLPicker(a App) string       { return "" }
 func (f fakeModalRenderer) renderIconPicker(a App) string      { return "" }
 func (f fakeModalRenderer) renderAttachURLPrompt(a App) string { return "" }
 func (f fakeModalRenderer) renderSongPrompt(a App) string      { return "" }
+func (f fakeModalRenderer) renderEventPrompt(a App) string     { return "" }
 func (f fakeModalRenderer) renderKeywordEditor(a App) string   { return "" }
 func (f fakeModalRenderer) renderImageModal(a App) string      { return "" }
 func (f fakeModalRenderer) InlineImageSlots(a App) ([]screens.InlineImageSlot, int, int, string) {
@@ -907,5 +909,106 @@ func TestTabsLayoutView_InjectsInlineImages(t *testing.T) {
 	out := (TabsLayout{}).View(&a)
 	if !strings.Contains(out, "\x1b_Gfake\x1b\\") {
 		t.Errorf("expected TabsLayout.View to composite the cached inline image, got: %q", out)
+	}
+}
+
+// --- help modal sizing ---
+
+func helpOpenApp(w, h int) App {
+	a := loggedInApp()
+	a.width, a.height = w, h
+	m, _, _ := a.handleKeys(keyMsg("?"))
+	return *m
+}
+
+func TestHelpModal_FitsTerminalAndKeepsFooter(t *testing.T) {
+	a := helpOpenApp(60, 20)
+	out := ansi.Strip(TabsLayout{}.renderHelpModal(a))
+	lines := strings.Split(out, "\n")
+	if len(lines) > 20 {
+		t.Errorf("modal is %d rows on a 20-row terminal", len(lines))
+	}
+	for _, l := range lines {
+		if w := ansi.StringWidth(l); w > 60 {
+			t.Fatalf("modal line is %d columns on a 60-column terminal: %q", w, l)
+		}
+	}
+	if !strings.Contains(out, "esc close · ↑↓ scroll · 1-") {
+		t.Errorf("footer with scroll position missing:\n%s", out)
+	}
+	if !strings.Contains(out, "│               bookmarks · guilds") {
+		t.Errorf("wrapped description not indented under itself:\n%s", out)
+	}
+}
+
+func TestHelpModal_ScrollStopsAtBothEnds(t *testing.T) {
+	a := helpOpenApp(60, 20)
+	press := func(k string) {
+		m, _ := a.handleHelpModalKey(keyMsg(k))
+		a = m.(App)
+	}
+	press("k")
+	if a.helpScroll != 0 {
+		t.Errorf("up at the top: helpScroll = %d, want 0", a.helpScroll)
+	}
+	press("j")
+	if a.helpScroll != 1 {
+		t.Errorf("down: helpScroll = %d, want 1", a.helpScroll)
+	}
+	press("G")
+	end := helpMaxScroll(a)
+	if end == 0 || a.helpScroll != end {
+		t.Errorf("G: helpScroll = %d, want max %d", a.helpScroll, end)
+	}
+	press("j")
+	if a.helpScroll != end {
+		t.Errorf("down at the end: helpScroll = %d, want %d", a.helpScroll, end)
+	}
+	out := ansi.Strip(TabsLayout{}.renderHelpModal(a))
+	if !strings.Contains(out, "version") || !strings.Contains(out, fmt.Sprintf("/%d", end+helpVisibleRows(a))) {
+		t.Errorf("end of content not shown:\n%s", out)
+	}
+	press("g")
+	if a.helpScroll != 0 || !a.helpModalOpen {
+		t.Errorf("g: helpScroll = %d, open = %v; want 0, open", a.helpScroll, a.helpModalOpen)
+	}
+
+	// Growing the terminal clamps a stale offset on the next key.
+	press("G")
+	a.height = 200
+	press("x")
+	if a.helpScroll != 0 {
+		t.Errorf("after growing: helpScroll = %d, want 0", a.helpScroll)
+	}
+}
+
+func TestHelpModal_OnlyCloseKeysClose(t *testing.T) {
+	for _, k := range []tea.KeyMsg{keyMsg("j"), keyMsg("x"), {Type: tea.KeyEnter}, {Type: tea.KeyDown}} {
+		m, _ := helpOpenApp(60, 20).handleHelpModalKey(k)
+		if !m.(App).helpModalOpen {
+			t.Errorf("%q closed the help modal", k.String())
+		}
+	}
+	for _, k := range []tea.KeyMsg{{Type: tea.KeyEsc}, keyMsg("?"), keyMsg("q")} {
+		m, _ := helpOpenApp(60, 20).handleHelpModalKey(k)
+		if m.(App).helpModalOpen {
+			t.Errorf("%q did not close the help modal", k.String())
+		}
+	}
+}
+
+func TestHelpModal_NoSizeMeansNoCap(t *testing.T) {
+	out := ansi.Strip(TabsLayout{}.renderHelpModal(helpOpenApp(0, 0)))
+	if strings.Contains(out, "scroll") || !strings.Contains(out, "esc close") {
+		t.Errorf("unsized modal should show everything with a plain footer:\n%s", out)
+	}
+}
+
+func TestHelpModal_FeedListsMessageOnce(t *testing.T) {
+	a := loggedInApp()
+	a.active = screenFeed
+	out := ansi.Strip(TabsLayout{}.renderHelpModal(a))
+	if n := strings.Count(out, "message"); n != 1 {
+		t.Errorf("\"message\" appears %d times in the feed help, want 1", n)
 	}
 }

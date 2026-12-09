@@ -283,10 +283,10 @@ func TestCMail_Send_KnownCommandStillSends(t *testing.T) {
 }
 
 // TestCMail_Send_CircOnlyCommandsRejected guards against C-Mail accepting
-// /mute-family or /art commands — the server only supports those in CIRC
-// (docs/00-latest-api-reference.md).
+// /mute-family or /localtime commands — the server only supports those in
+// CIRC (docs/00-latest-api-reference.md).
 func TestCMail_Send_CircOnlyCommandsRejected(t *testing.T) {
-	for _, body := range []string{"/mute someone", "/art"} {
+	for _, body := range []string{"/mute someone", "/localtime 12:00"} {
 		t.Run(body, func(t *testing.T) {
 			m := cmailInConversation(api.NewMockClient(), "c1")
 			m.input.SetValue(body)
@@ -300,6 +300,21 @@ func TestCMail_Send_CircOnlyCommandsRejected(t *testing.T) {
 				t.Errorf("expected an unknown-command notice in the view, got: %q", view)
 			}
 		})
+	}
+}
+
+func TestCMail_Send_ArtIsSent(t *testing.T) {
+	m := cmailInConversation(api.NewMockClient(), "c1")
+	body := "/art\n /\\_/\\\n( o.o )"
+	m.input.SetValue(body)
+
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("expected a send command for /art")
+	}
+	msg, ok := cmd().(SendCMailMsg)
+	if !ok || msg.Body != body {
+		t.Errorf("cmd() = %#v, want SendCMailMsg with the art body unchanged", cmd())
 	}
 }
 

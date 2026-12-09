@@ -162,6 +162,10 @@ type App struct {
 
 	// helpModal state — open with '?', close with any key.
 	helpModalOpen bool
+	helpScroll    int // first visible row of the help modal's scrolling part
+
+	// quitConfirmOpen is set by q / ctrl+q when confirmExit is on.
+	quitConfirmOpen bool
 
 	// leaderPending is armed by the "g" ("go to") leader key and resolved by
 	// the very next keypress against screenForMnemonic — e.g. "g" then "f"
@@ -191,6 +195,11 @@ type App struct {
 	// attach uses — see applyAttachURL and submitSongPrompt.
 	songPromptOpen bool
 	songPrompt     screens.SongPromptModel
+
+	// eventPrompt state: open with ctrl+e from any post compose panel (feed
+	// new post, post detail edit, guild new thread). See handleEventPromptKey.
+	eventPromptOpen bool
+	eventPrompt     screens.EventPromptModel
 
 	// keywordEditor state — open with Enter on Settings' "alert keywords"
 	// row (screens.OpenKeywordEditorMsg), closed by Esc (discard) or ctrl+s
@@ -493,6 +502,8 @@ type App struct {
 	hardBreakKey string
 	// revealContentWarnings is the local config value (config.Config.RevealContentWarnings).
 	revealContentWarnings bool
+	// confirmExit is the local config value (config.Config.ConfirmExit).
+	confirmExit bool
 	// debugLog is the local config value (config.Config.Debug). main reads
 	// it at startup, so changing it only takes effect on the next launch.
 	debugLog bool
@@ -692,6 +703,7 @@ func NewApp(client api.Client) App {
 		iconPicker:         screens.NewIconPickerModel(),
 		attachURLPrompt:    screens.NewPathPromptModel(),
 		songPrompt:         screens.NewSongPromptModel(),
+		eventPrompt:        screens.NewEventPromptModel(),
 		keywordEditor:      screens.NewKeywordEditorModel(),
 		bookmarkedPostIDs:  make(map[string]struct{}),
 		bookmarkedReplyIDs: make(map[string]struct{}),
@@ -738,6 +750,7 @@ func (a App) WithSavedPreferences(s config.Config) App {
 	a.maxThreadDepth = s.GetMaxThreadDepth()
 	a.hardBreakKey = s.GetHardBreakKey()
 	a.revealContentWarnings = s.RevealContentWarnings
+	a.confirmExit = s.ConfirmExit
 	a.debugLog = s.Debug
 	a.imageViewer = s.ImageViewer
 	a.graphicsProtocolName = s.GraphicsProtocol
@@ -848,6 +861,13 @@ func (a *App) step(msg tea.Msg) tea.Cmd {
 	}
 	if cmailUnreadBefore >= 0 {
 		*a, cmd = a.maybeNotifyNewCMail(cmailUnreadBefore, cmd)
+	}
+	// Checked here rather than at each SetPost call site: posts reach
+	// PostDetail from many paths, some with the event only known after a
+	// second load.
+	if a.postDetail.NeedsAttendance() {
+		a.postDetail = a.postDetail.MarkAttendanceRequested()
+		cmd = tea.Batch(cmd, a.getAttendanceCmd(a.postDetail.PostID()))
 	}
 	if a.active != prevActive {
 		// See screenSwitchedAt's doc comment (App struct) and
@@ -1070,7 +1090,7 @@ func (a App) updateAll(msg tea.Msg) App {
 // Call this whenever loc, relaxed, or dimensions change outside of a
 // WindowSizeMsg (e.g. after login, timezone change, or density toggle).
 func (a *App) broadcastConfig() {
-	msg := screens.SharedConfigMsg{Width: a.layout.ContentWidth(a.width), Height: a.height, Loc: a.loc, Relaxed: a.relaxed, Settings: a.settings, WanderLust: a.wanderLust, FeedManualRefreshOnly: a.feedManualRefreshOnly, TypingIndicatorsEnabled: a.typingIndicatorsEnabled, DesktopNotifications: a.desktopNotifications, KeywordAlerts: a.keywordAlerts, ShowGlobeTab: a.showGlobeTab, MaxThreadDepth: a.maxThreadDepth, Timezone: a.timezone, ImageViewer: a.imageViewer, GraphicsProtocol: a.graphicsProtocolName, InlineImages: a.inlineImages, InlineImagesEnabled: a.canInlineImages(), Dithering: a.dithering, OwnGuildSlug: a.currentUser.GuildSlug, OwnApprenticeSlugs: a.ownApprenticeSlugs, HardBreakKey: a.hardBreakKey, RevealContentWarnings: a.revealContentWarnings, DebugLog: a.debugLog}
+	msg := screens.SharedConfigMsg{Width: a.layout.ContentWidth(a.width), Height: a.height, Loc: a.loc, Relaxed: a.relaxed, Settings: a.settings, WanderLust: a.wanderLust, FeedManualRefreshOnly: a.feedManualRefreshOnly, TypingIndicatorsEnabled: a.typingIndicatorsEnabled, DesktopNotifications: a.desktopNotifications, KeywordAlerts: a.keywordAlerts, ShowGlobeTab: a.showGlobeTab, MaxThreadDepth: a.maxThreadDepth, Timezone: a.timezone, ImageViewer: a.imageViewer, GraphicsProtocol: a.graphicsProtocolName, InlineImages: a.inlineImages, InlineImagesEnabled: a.canInlineImages(), Dithering: a.dithering, OwnGuildSlug: a.currentUser.GuildSlug, OwnApprenticeSlugs: a.ownApprenticeSlugs, HardBreakKey: a.hardBreakKey, RevealContentWarnings: a.revealContentWarnings, DebugLog: a.debugLog, ConfirmExit: a.confirmExit}
 	*a = a.updateAll(msg)
 }
 
@@ -1135,6 +1155,10 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 		model, cmd := a.handleHelpModalKey(m)
 		return ptrTo(model.(App)), cmd, true
 	}
+	if a.quitConfirmOpen {
+		model, cmd := a.handleQuitConfirmKey(m)
+		return ptrTo(model.(App)), cmd, true
+	}
 	if a.urlPickerOpen {
 		model, cmd := a.handleURLPickerKey(m)
 		return ptrTo(model.(App)), cmd, true
@@ -1149,6 +1173,10 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 	}
 	if a.songPromptOpen {
 		model, cmd := a.handleSongPromptKey(m)
+		return ptrTo(model.(App)), cmd, true
+	}
+	if a.eventPromptOpen {
+		model, cmd := a.handleEventPromptKey(m)
 		return ptrTo(model.(App)), cmd, true
 	}
 	if a.keywordEditorOpen {
@@ -1192,7 +1220,7 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 				(a.active == screenCMail && a.cmail.ComposeEmpty()))
 		switch {
 		case m.String() == "ctrl+o", m.String() == "ctrl+q", m.String() == "ctrl+t",
-			m.String() == "ctrl+]", m.String() == "ctrl+g", m.String() == "ctrl+j", m.String() == "ctrl+left", m.String() == "ctrl+right", bareArrowEscapesEmptyCompose:
+			m.String() == "ctrl+]", m.String() == "ctrl+g", m.String() == "ctrl+j", m.String() == "ctrl+e", m.String() == "ctrl+left", m.String() == "ctrl+right", bareArrowEscapesEmptyCompose:
 			// fall through to the global switch below
 		default:
 			return a, nil, false // fall through to delegateUpdate
@@ -1281,6 +1309,18 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 			a.songPrompt, cmd = a.songPrompt.Open()
 			return a, cmd, true
 		}
+	case "ctrl+e":
+		if a.eventTargetActive() && a.activeScreenHasFocusedInput() {
+			pending, original := a.composeEvent()
+			var origStart time.Time
+			if original != nil {
+				origStart = original.StartAt
+			}
+			a.eventPromptOpen = true
+			var cmd tea.Cmd
+			a.eventPrompt, cmd = a.eventPrompt.Open(pending, origStart, a.loc)
+			return a, cmd, true
+		}
 	case "v":
 		if a.active != screenLogin {
 			a.relaxed = !a.relaxed
@@ -1299,7 +1339,7 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 		}
 	case "?":
 		if a.active != screenLogin {
-			a.helpModalOpen = true
+			a.helpModalOpen, a.helpScroll = true, 0
 			return a, nil, true
 		}
 	case "o", "ctrl+o":
@@ -1318,11 +1358,13 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 			a.search = a.search.FocusQuery()
 			return a, nil, true
 		}
-	case "ctrl+c", "ctrl+q":
+	case "ctrl+c":
 		return a, tea.Quit, true
+	case "ctrl+q":
+		return a.quitOrConfirm()
 	case "q":
 		if a.active != screenLogin {
-			return a, tea.Quit, true
+			return a.quitOrConfirm()
 		}
 	case "esc":
 		if a.active == screenLogin {
@@ -1446,7 +1488,7 @@ func (a *App) handlePostDetail(msg tea.Msg) (*App, tea.Cmd, bool) {
 		}
 		return a, nil, true
 	case screens.SubmitNewPostMsg:
-		return a, a.createPostCmd(msg.Content, msg.Title, msg.Slug, msg.ContentWarning, msg.Topics, msg.IsPublic, msg.IsNSFW, msg.RepliesDisabled, msg.AudioAttachment), true
+		return a, a.createPostCmd(msg.Content, msg.Title, msg.Slug, msg.ContentWarning, msg.Topics, msg.IsPublic, msg.IsNSFW, msg.RepliesDisabled, msg.AudioAttachment, msg.Event), true
 	case postCreatedMsg:
 		a.feed = a.feed.CloseComposeAfterSuccess()
 		return a, a.loadFeedCmd(), true
@@ -1469,15 +1511,15 @@ func (a *App) handlePostDetail(msg tea.Msg) (*App, tea.Cmd, bool) {
 		*a, notifyCmd = a.notify(notifyInfo, "saved to your Journal")
 		return a, notifyCmd, true
 	case screens.SubmitPostEditMsg:
-		return a, a.editPostCmd(msg.PostID, msg.Content, msg.Title, msg.ContentWarning, msg.Topics, msg.IsPublic, msg.IsNSFW, msg.AttachmentTouched, msg.AudioAttachment, msg.OtherAttachments), true
+		return a, a.editPostCmd(msg.PostID, msg.Content, msg.Title, msg.ContentWarning, msg.Topics, msg.IsPublic, msg.IsNSFW, msg.AttachmentTouched, msg.AudioAttachment, msg.OtherAttachments, msg.Event, msg.EventTouched), true
 	case postEditedMsg:
 		// Both Feed and PostDetail may hold their own local copy of this post;
 		// PostDetail's ApplyPostEdit has no postID param, so guard it here —
 		// otherwise editing from Feed while PostDetail has an unrelated post
 		// open would overwrite that unrelated post's content.
-		a.feed = a.feed.ApplyPostEdit(msg.postID, msg.content, msg.title, msg.contentWarning, msg.topics, msg.isPublic, msg.isNSFW, msg.editedAt, msg.attachments, msg.attachmentsTouched)
+		a.feed = a.feed.ApplyPostEdit(msg.postID, msg.content, msg.title, msg.contentWarning, msg.topics, msg.isPublic, msg.isNSFW, msg.editedAt, msg.attachments, msg.attachmentsTouched, msg.event, msg.eventTouched)
 		if a.postDetail.PostID() == msg.postID {
-			a.postDetail = a.postDetail.ApplyPostEdit(msg.content, msg.title, msg.contentWarning, msg.topics, msg.isPublic, msg.isNSFW, msg.editedAt, msg.attachments, msg.attachmentsTouched)
+			a.postDetail = a.postDetail.ApplyPostEdit(msg.content, msg.title, msg.contentWarning, msg.topics, msg.isPublic, msg.isNSFW, msg.editedAt, msg.attachments, msg.attachmentsTouched, msg.event, msg.eventTouched)
 		}
 		return a, nil, true
 	case screens.SubmitReplyMsg:
@@ -1534,8 +1576,95 @@ func (a *App) handlePostDetail(msg tea.Msg) (*App, tea.Cmd, bool) {
 		return a, a.flagPostCmd(msg.PostID, msg.Reason), true
 	case screens.FlagReplyMsg:
 		return a, a.flagReplyCmd(msg.ReplyID, msg.Reason), true
+	case attendanceLoadedMsg:
+		// A failed fetch leaves the box without counts; nothing to report.
+		if msg.err == nil {
+			a.postDetail = a.postDetail.SetAttendance(msg.postID, msg.att)
+		}
+		return a, nil, true
+	case screens.ToggleAttendMsg:
+		return a, a.attendCmd(msg.PostID, msg.Attend), true
+	case attendResultMsg:
+		if msg.err == nil {
+			a.postDetail = a.postDetail.SetAttendance(msg.postID, msg.att)
+			if msg.postID == a.postDetail.PostID() && a.postDetail.AttendeesOpen() {
+				return a, a.getAttendeesCmd(msg.postID), true
+			}
+			return a, nil, true
+		}
+		var apiErr *api.APIError
+		isAPIErr := errors.As(msg.err, &apiErr)
+		closed := isAPIErr && apiErr.Status == 409
+		a.postDetail = a.postDetail.AttendFailed(msg.postID, closed)
+		var notifyCmd tea.Cmd
+		switch {
+		case closed:
+			*a, notifyCmd = a.notify(notifyError, "attendance has closed")
+			if msg.postID != a.postDetail.PostID() {
+				return a, notifyCmd, true
+			}
+			return a, tea.Batch(notifyCmd, a.getAttendanceCmd(msg.postID)), true
+		case isAPIErr && apiErr.Status == 403:
+			*a, notifyCmd = a.notify(notifyError, "can't attend — the author has blocked you")
+			return a, notifyCmd, true
+		}
+		err := msg.err
+		return a, func() tea.Msg { return actionErrMsg{err} }, true
+	case screens.FetchAttendeesMsg:
+		// The list is paged, so its length is not the count; refetch the status too.
+		return a, tea.Batch(a.getAttendeesCmd(msg.PostID), a.getAttendanceCmd(msg.PostID)), true
+	case attendeesLoadedMsg:
+		a.postDetail = a.postDetail.SetAttendees(msg.postID, msg.list, msg.err)
+		if msg.err != nil && msg.postID == a.postDetail.PostID() {
+			err := msg.err
+			return a, func() tea.Msg { return actionErrMsg{err} }, true
+		}
+		return a, nil, true
 	}
 	return a, nil, false
+}
+
+type attendanceLoadedMsg struct {
+	postID string
+	att    model.Attendance
+	err    error
+}
+
+type attendResultMsg struct {
+	postID string
+	att    model.Attendance
+	err    error
+}
+
+type attendeesLoadedMsg struct {
+	postID string
+	list   []model.Attendee
+	err    error
+}
+
+func (a *App) getAttendanceCmd(postID string) tea.Cmd {
+	return func() tea.Msg {
+		att, err := a.client.GetAttendance(postID)
+		return attendanceLoadedMsg{postID: postID, att: att, err: err}
+	}
+}
+
+func (a *App) attendCmd(postID string, attend bool) tea.Cmd {
+	return func() tea.Msg {
+		call := a.client.Unattend
+		if attend {
+			call = a.client.Attend
+		}
+		att, err := call(postID)
+		return attendResultMsg{postID: postID, att: att, err: err}
+	}
+}
+
+func (a *App) getAttendeesCmd(postID string) tea.Cmd {
+	return func() tea.Msg {
+		list, _, err := a.client.GetAttendees(postID, "")
+		return attendeesLoadedMsg{postID: postID, list: list, err: err}
+	}
 }
 
 // handleChatrooms processes chatroom messages.
@@ -1899,21 +2028,7 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 
 	case screens.SaveSettingsMsg:
 		s := msg.Settings
-		wl := msg.WanderLust
-		fmro := msg.FeedManualRefreshOnly
-		tie := msg.TypingIndicatorsEnabled
-		dn := msg.DesktopNotifications
-		sgt := msg.ShowGlobeTab
-		td := msg.MaxThreadDepth
-		tz := msg.Timezone
-		iv := msg.ImageViewer
-		gp := msg.GraphicsProtocol
-		ii := msg.InlineImages
-		dt := msg.Dithering
-		ka := msg.KeywordAlerts
-		hb := msg.HardBreakKey
-		rcw := msg.RevealContentWarnings
-		dl := msg.DebugLog
+		p := msg.Prefs
 		a.settingsSaveSeq++
 		seq := a.settingsSaveSeq
 		return a, func() tea.Msg {
@@ -1922,7 +2037,7 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 					return actionErrMsg{err}
 				}
 			}
-			return settingsSavedMsg{seq: seq, settings: s, wanderLust: wl, feedManualRefreshOnly: fmro, typingIndicatorsEnabled: tie, desktopNotifications: dn, showGlobeTab: sgt, maxThreadDepth: td, timezone: tz, imageViewer: iv, graphicsProtocol: gp, inlineImages: ii, dithering: dt, keywordAlerts: ka, hardBreakKey: hb, revealContentWarnings: rcw, debugLog: dl}
+			return settingsSavedMsg{seq: seq, settings: s, prefs: p}
 		}, true
 
 	case settingsSavedMsg:
@@ -1936,26 +2051,27 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 		if msg.seq != a.settingsSaveSeq {
 			return a, nil, true
 		}
+		p := msg.prefs
 		a.settings = msg.settings
-		a.wanderLust = msg.wanderLust
+		a.wanderLust = p.WanderLust
 		// wasManual detects a manual→auto transition so the (possibly dead)
 		// feed-poll tea.Tick chain gets restarted immediately below, rather
 		// than staying off until the next app restart — see
 		// docs/39-feed-background-poll.md.
 		wasManual := a.feedManualRefreshOnly
-		a.feedManualRefreshOnly = msg.feedManualRefreshOnly
+		a.feedManualRefreshOnly = p.FeedManualRefreshOnly
 		// No "restart a dead chain" logic needed here, unlike the feed poll
 		// above — CMailModel reacts live to every SharedConfigMsg broadcast
 		// (broadcastConfig below) to start/stop its own typing-indicator
 		// subsystem, see cmail.go's SharedConfigMsg handler.
-		a.typingIndicatorsEnabled = msg.typingIndicatorsEnabled
-		a.desktopNotifications = msg.desktopNotifications
-		a.keywordAlerts = msg.keywordAlerts
-		a.showGlobeTab = msg.showGlobeTab
-		a.maxThreadDepth = msg.maxThreadDepth
-		a.timezone = msg.timezone
-		a.imageViewer = msg.imageViewer
-		if msg.graphicsProtocol != a.graphicsProtocolName {
+		a.typingIndicatorsEnabled = p.TypingIndicatorsEnabled
+		a.desktopNotifications = p.DesktopNotifications
+		a.keywordAlerts = p.KeywordAlerts
+		a.showGlobeTab = p.ShowGlobeTab
+		a.maxThreadDepth = p.MaxThreadDepth
+		a.timezone = p.Timezone
+		a.imageViewer = p.ImageViewer
+		if p.GraphicsProtocol != a.graphicsProtocolName {
 			// Only re-resolve when the override actually changed — saving an
 			// unrelated setting (dithering, wander mode, etc.) must not touch
 			// this. "" (auto) can only be re-resolved via env-var detection
@@ -1967,21 +2083,22 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 			// detection alone finds (often ProtocolNone), breaking inline
 			// images and the image viewer until a full restart re-probes
 			// Sixel.
-			if proto, ok := imgview.ProtocolFromName(msg.graphicsProtocol); ok {
+			if proto, ok := imgview.ProtocolFromName(p.GraphicsProtocol); ok {
 				a.graphicsProtocol = proto
 			} else {
 				a.graphicsProtocol = imgview.DetectProtocol()
 			}
 		}
-		a.graphicsProtocolName = msg.graphicsProtocol
-		a.inlineImages = msg.inlineImages
-		a.dithering = msg.dithering
-		a.hardBreakKey = msg.hardBreakKey
-		a.revealContentWarnings = msg.revealContentWarnings
+		a.graphicsProtocolName = p.GraphicsProtocol
+		a.inlineImages = p.InlineImages
+		a.dithering = p.Dithering
+		a.hardBreakKey = p.HardBreakKey
+		a.revealContentWarnings = p.RevealContentWarnings
+		a.confirmExit = p.ConfirmExit
 		savedText := "settings saved"
-		if msg.debugLog != a.debugLog {
+		if p.DebugLog != a.debugLog {
 			switch {
-			case !msg.debugLog:
+			case !p.DebugLog:
 				savedText += " · debug log stops on restart"
 			case a.logDir != "":
 				savedText += " · debug log starts on restart: " + a.logDir
@@ -1989,37 +2106,31 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 				savedText += " · debug log starts on restart"
 			}
 		}
-		a.debugLog = msg.debugLog
-		a.loc = config.ParseTimezoneLabel(msg.timezone)
-		a.settingsScreen = a.settingsScreen.SetSaved(msg.wanderLust, msg.feedManualRefreshOnly, msg.typingIndicatorsEnabled, msg.desktopNotifications, msg.showGlobeTab, msg.maxThreadDepth, msg.timezone, msg.imageViewer, msg.graphicsProtocol, msg.inlineImages, msg.dithering, msg.keywordAlerts)
-		a.settingsScreen = a.settingsScreen.SetSavedHardBreakKey(msg.hardBreakKey)
-		a.settingsScreen = a.settingsScreen.SetSavedRevealCW(msg.revealContentWarnings)
-		a.settingsScreen = a.settingsScreen.SetSavedDebugLog(msg.debugLog)
+		a.debugLog = p.DebugLog
+		a.loc = config.ParseTimezoneLabel(p.Timezone)
+		a.settingsScreen = a.settingsScreen.SetSaved(p)
 		a.broadcastConfig()
 		a.refreshViewports()
 		var notifyCmd tea.Cmd
 		*a, notifyCmd = a.notify(notifyInfo, savedText)
-		wl, fmro, tie, dn, sgt, td, tz, iv, gp, ii, dt, ka := msg.wanderLust, msg.feedManualRefreshOnly, msg.typingIndicatorsEnabled, msg.desktopNotifications, msg.showGlobeTab, msg.maxThreadDepth, msg.timezone, msg.imageViewer, msg.graphicsProtocol, msg.inlineImages, msg.dithering, msg.keywordAlerts
-		hb := msg.hardBreakKey
-		rcw := msg.revealContentWarnings
-		dl := msg.debugLog
 		saveCmd := func() tea.Msg {
 			a.saveConfig(func(cfg *config.Config) {
-				cfg.Debug = dl
-				cfg.HardBreakKey = hb
-				cfg.RevealContentWarnings = rcw
-				cfg.WanderLust = wl
-				cfg.FeedManualRefreshOnly = fmro
-				cfg.TypingIndicatorsDisabled = !tie
-				cfg.DesktopNotifications = dn
-				cfg.KeywordAlerts = ka
-				cfg.HideGlobeTab = !sgt
-				cfg.MaxThreadDepth = td
-				cfg.Timezone = tz
-				cfg.ImageViewer = iv
-				cfg.GraphicsProtocol = gp
-				cfg.InlineImages = ii
-				cfg.Dithering = dt
+				cfg.Debug = p.DebugLog
+				cfg.HardBreakKey = p.HardBreakKey
+				cfg.RevealContentWarnings = p.RevealContentWarnings
+				cfg.ConfirmExit = p.ConfirmExit
+				cfg.WanderLust = p.WanderLust
+				cfg.FeedManualRefreshOnly = p.FeedManualRefreshOnly
+				cfg.TypingIndicatorsDisabled = !p.TypingIndicatorsEnabled
+				cfg.DesktopNotifications = p.DesktopNotifications
+				cfg.KeywordAlerts = p.KeywordAlerts
+				cfg.HideGlobeTab = !p.ShowGlobeTab
+				cfg.MaxThreadDepth = p.MaxThreadDepth
+				cfg.Timezone = p.Timezone
+				cfg.ImageViewer = p.ImageViewer
+				cfg.GraphicsProtocol = p.GraphicsProtocol
+				cfg.InlineImages = p.InlineImages
+				cfg.Dithering = p.Dithering
 			})
 			return nil
 		}
@@ -2544,7 +2655,7 @@ func (a *App) handleGuilds(msg tea.Msg) (*App, tea.Cmd, bool) {
 		return a, a.loadRepliesCmd(msg.Post.ID), true
 
 	case screens.SubmitGuildPostMsg:
-		return a, a.createGuildPostCmd(msg.Slug, msg.Content, msg.Title, msg.PostSlug, msg.Topics), true
+		return a, a.createGuildPostCmd(msg.Slug, msg.Content, msg.Title, msg.PostSlug, msg.Topics, msg.Event), true
 
 	case guildPostCreatedMsg:
 		return a, a.loadGuildPostsCmd(msg.slug), true
@@ -3195,9 +3306,51 @@ func (a *App) refreshViewports() {
 
 // --- help modal ---
 
-// handleHelpModalKey closes the help modal on any keypress.
-func (a App) handleHelpModalKey(_ tea.KeyMsg) (tea.Model, tea.Cmd) {
-	a.helpModalOpen = false
+// handleHelpModalKey scrolls the help modal or closes it (esc, ?, q, and
+// ctrl+c/ctrl+q as before); every other key is ignored so scrolling never
+// closes it by accident.
+func (a App) handleHelpModalKey(m tea.KeyMsg) (tea.Model, tea.Cmd) {
+	maxOff := helpMaxScroll(a)
+	page := max(helpVisibleRows(a), 1)
+	off := min(a.helpScroll, maxOff) // the terminal may have grown since
+	switch m.String() {
+	case "esc", "?", "q", "ctrl+c", "ctrl+q":
+		a.helpModalOpen = false
+	case "up", "k":
+		off--
+	case "down", "j":
+		off++
+	case "pgup":
+		off -= page
+	case "pgdown", " ":
+		off += page
+	case "g", "home":
+		off = 0
+	case "G", "end":
+		off = maxOff
+	}
+	a.helpScroll = min(max(off, 0), maxOff)
+	return a, nil
+}
+
+// quitOrConfirm quits at once, or opens the y/n prompt when confirmExit is on.
+func (a *App) quitOrConfirm() (*App, tea.Cmd, bool) {
+	if a.confirmExit {
+		a.quitConfirmOpen = true
+		return a, nil, true
+	}
+	return a, tea.Quit, true
+}
+
+// handleQuitConfirmKey resolves the quit prompt; every key other than
+// y/n/esc is swallowed so a stray keypress neither quits nor leaks through.
+func (a App) handleQuitConfirmKey(m tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch m.String() {
+	case "y":
+		return a, tea.Quit
+	case "n", "esc":
+		a.quitConfirmOpen = false
+	}
 	return a, nil
 }
 
@@ -4493,6 +4646,66 @@ func (a App) handleSongPromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return a, cmd
 }
 
+// eventTargetActive reports whether a post compose panel that takes an
+// event is open on the active screen.
+func (a App) eventTargetActive() bool {
+	return (a.active == screenFeed && a.feed.PanelActive()) ||
+		(a.active == screenPostDetail && a.postDetail.EditPanelActive()) ||
+		(a.active == screenGuilds && a.guilds.ComposeActive())
+}
+
+// composeEvent returns the active compose panel's pending event and, for an
+// edit, the post's saved event.
+func (a App) composeEvent() (pending, original *model.Event) {
+	switch a.active {
+	case screenFeed:
+		return a.feed.PanelEvent()
+	case screenPostDetail:
+		return a.postDetail.EditPanelEvent()
+	}
+	return a.guilds.PanelEvent(), nil
+}
+
+func (a App) setComposeEvent(e *model.Event) App {
+	switch a.active {
+	case screenFeed:
+		a.feed = a.feed.SetPanelEvent(e)
+	case screenPostDetail:
+		a.postDetail = a.postDetail.SetEditPanelEvent(e)
+	case screenGuilds:
+		a.guilds = a.guilds.SetPanelEvent(e)
+	}
+	return a
+}
+
+// handleEventPromptKey processes input while the ctrl+e event modal is
+// open: esc cancels, ctrl+s attaches a valid event (an invalid one stays
+// open with the error already shown in the preview line), ctrl+x removes
+// the event. Everything else goes to EventPromptModel.Update.
+func (a App) handleEventPromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		a.eventPromptOpen = false
+		return a, nil
+	case "ctrl+s":
+		ev, err := a.eventPrompt.Build()
+		if err != nil {
+			return a, nil
+		}
+		a.eventPromptOpen = false
+		return a.setComposeEvent(&ev), nil
+	case "ctrl+x":
+		if pending, original := a.composeEvent(); pending == nil && original == nil {
+			return a, nil
+		}
+		a.eventPromptOpen = false
+		return a.setComposeEvent(nil), nil
+	}
+	var cmd tea.Cmd
+	a.eventPrompt, cmd = a.eventPrompt.Update(msg)
+	return a, cmd
+}
+
 // handleKeywordEditorKey processes input while the keyword-alerts popup is
 // open (Settings' "alert keywords" row, screens.OpenKeywordEditorMsg).
 // esc/ctrl+s are handled here; everything else forwards to the model.
@@ -4838,6 +5051,8 @@ type postEditedMsg struct {
 	// either, so the stale local copy is already correct.
 	attachments        []model.Attachment
 	attachmentsTouched bool
+	event              *model.Event
+	eventTouched       bool
 }
 
 type replyEditedMsg struct {
@@ -4846,23 +5061,9 @@ type replyEditedMsg struct {
 }
 type settingsLoadedMsg struct{ settings model.Settings }
 type settingsSavedMsg struct {
-	seq                     int
-	settings                model.Settings
-	wanderLust              bool
-	feedManualRefreshOnly   bool
-	typingIndicatorsEnabled bool
-	desktopNotifications    bool
-	showGlobeTab            bool
-	maxThreadDepth          int
-	timezone                string
-	imageViewer             string
-	graphicsProtocol        string
-	inlineImages            bool
-	dithering               bool
-	keywordAlerts           []string
-	hardBreakKey            string
-	revealContentWarnings   bool
-	debugLog                bool
+	seq      int
+	settings model.Settings
+	prefs    screens.LocalPrefs
 }
 type wanderTickMsg struct{ gen int }
 type wanderDoneMsg struct{ at time.Time } // zero At means no update was made
@@ -5528,9 +5729,9 @@ func (a *App) createReplyCmd(postID, content, parentReplyID string, audioAttachm
 // createPostCmd sends a post with its audio attachment, if any (native
 // image/gif post attachments were removed — API v0.8.7 rejects type:"image"
 // in a post's attachments array).
-func (a *App) createPostCmd(content, title, slug, contentWarning string, topics []string, isPublic, isNSFW, repliesDisabled bool, audioAttachment *model.Attachment) tea.Cmd {
+func (a *App) createPostCmd(content, title, slug, contentWarning string, topics []string, isPublic, isNSFW, repliesDisabled bool, audioAttachment *model.Attachment, event *model.Event) tea.Cmd {
 	return func() tea.Msg {
-		post, err := a.client.CreatePost(content, title, slug, topics, isPublic, isNSFW, repliesDisabled, contentWarning, audioAttachment)
+		post, err := a.client.CreatePost(content, title, slug, topics, isPublic, isNSFW, repliesDisabled, contentWarning, audioAttachment, event)
 		if err != nil {
 			if errors.Is(err, api.ErrUnauthorized) {
 				return actionErrMsg{err} // let handleUnauthorized redirect to login
@@ -5631,6 +5832,9 @@ func (a *App) handleNotifications(msg tea.Msg) (*App, tea.Cmd, bool) {
 			a.polledUnreadCount--
 		}
 		a.pendingReplyID = msg.ReplyID
+		if msg.PostID == "" {
+			return a, tea.Batch(a.markNotifReadCmd(msg.NotifID), a.loadPostBySlugCmd(msg.AuthorUsername, msg.PostSlug, screenNotifications)), true
+		}
 		return a, tea.Batch(a.markNotifReadCmd(msg.NotifID), a.loadPostAndShowCmd(msg.PostID)), true
 	case notifPostLoadedMsg:
 		a.postDetailReturn = screenNotifications
@@ -5868,7 +6072,7 @@ func (a App) desktopNotifyForNewNotifs(notifs []model.Notification) (App, tea.Cm
 		if !ok || !a.shouldDesktopNotify(src) {
 			continue
 		}
-		toasts = append(toasts, desktopNotifyCmd("cyberspace", screens.NotifToastText(n)))
+		toasts = append(toasts, desktopNotifyCmd("cyberspace", screens.NotifToastText(n, a.loc)))
 	}
 	a.lastNotifiedAt = newest
 	switch {
@@ -6345,9 +6549,9 @@ func (a *App) loadGuildPostsPageCmd(slug, cursor string) tea.Cmd {
 	}
 }
 
-func (a *App) createGuildPostCmd(slug, content, title, postSlug string, topics []string) tea.Cmd {
+func (a *App) createGuildPostCmd(slug, content, title, postSlug string, topics []string, event *model.Event) tea.Cmd {
 	return func() tea.Msg {
-		_, err := a.client.CreateGuildPost(slug, content, title, postSlug, topics)
+		_, err := a.client.CreateGuildPost(slug, content, title, postSlug, topics, event)
 		if err != nil {
 			return actionErrMsg{err}
 		}
@@ -6487,7 +6691,7 @@ func (a *App) deletePostCmd(postID string, fromFeed bool) tea.Cmd {
 // panel found on the post but doesn't manage (e.g. an audio one) — when
 // attachmentTouched, they're resent alongside the resolved attachmentURL
 // since EditPost replaces the whole attachments array wholesale.
-func (a *App) editPostCmd(postID, content, title, contentWarning string, topics []string, isPublic, isNSFW bool, attachmentTouched bool, audioAttachment *model.Attachment, otherAttachments []model.Attachment) tea.Cmd {
+func (a *App) editPostCmd(postID, content, title, contentWarning string, topics []string, isPublic, isNSFW bool, attachmentTouched bool, audioAttachment *model.Attachment, otherAttachments []model.Attachment, event *model.Event, eventTouched bool) tea.Cmd {
 	return func() tea.Msg {
 		var attachments []model.Attachment
 		if attachmentTouched {
@@ -6496,13 +6700,14 @@ func (a *App) editPostCmd(postID, content, title, contentWarning string, topics 
 				attachments = append(attachments, *audioAttachment)
 			}
 		}
-		if err := a.client.EditPost(postID, content, title, topics, isPublic, isNSFW, contentWarning, attachments, attachmentTouched); err != nil {
+		if err := a.client.EditPost(postID, content, title, topics, isPublic, isNSFW, contentWarning, attachments, attachmentTouched, event, eventTouched); err != nil {
 			return editErrorMsg(err)
 		}
 		return postEditedMsg{
 			postID: postID, content: content, title: title, contentWarning: contentWarning, topics: topics,
 			isPublic: isPublic, isNSFW: isNSFW, editedAt: time.Now(),
 			attachments: attachments, attachmentsTouched: attachmentTouched,
+			event: event, eventTouched: eventTouched,
 		}
 	}
 }
@@ -6605,7 +6810,7 @@ func (a *App) deleteRoomMessageCmd(roomID, messageID string) tea.Cmd {
 // Published notes have no title, are private, and not marked NSFW.
 func (a *App) publishNoteCmd(content string, topics []string) tea.Cmd {
 	return func() tea.Msg {
-		_, err := a.client.CreatePost(content, "", "", topics, false, false, false, "", nil)
+		_, err := a.client.CreatePost(content, "", "", topics, false, false, false, "", nil, nil)
 		if err != nil {
 			if errors.Is(err, api.ErrUnauthorized) {
 				return actionErrMsg{err} // let handleUnauthorized redirect to login

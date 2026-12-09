@@ -13,7 +13,7 @@ import (
 // table (docs/00-latest-api-reference.md's Commands section).
 const mockHelpReply = "Commands: /me <action> · /poke /hug /hi5 /slap [@user] · " +
 	"/dice, /dice:SIDES, /dice:SIDES:COUNT, or notation (4d6kh3, 2d6+3, adv, d%, 6x4d6kh3) · " +
-	"/coin · /spin · /8ball <question> · /fortune · /tarot [question] · /gif <url> · /song <url> | artist | title [| genre] · /help"
+	"/coin · /spin · /8ball [question] · /fortune · /tarot [question] · /gif <url> · /song <url> | artist | title [| genre] · /art <ascii art> · /help"
 
 // MockClient implements Client with static fake data.
 // Used during development before the real API is available.
@@ -22,6 +22,7 @@ type MockClient struct {
 	bookmarks []model.Bookmark
 	notes     []model.Note
 	settings  model.Settings
+	attending map[string]bool
 }
 
 func NewMockClient() *MockClient {
@@ -72,7 +73,7 @@ func NewMockClient() *MockClient {
 			},
 		},
 		settings: model.Settings{
-			Notifications:     model.NotificationPrefs{Bookmark: true, Reply: true, Poke: true},
+			Notifications:     model.NotificationPrefs{Bookmark: true, Reply: true, Poke: true, EventStarting: true, EventAttending: true, EventRescheduled: true, EventCancelled: true},
 			ShowFollowerCount: true,
 			TimeDisplayFormat: "datetime",
 			ImagePixelSize:    "sharp",
@@ -205,6 +206,23 @@ func (m *MockClient) GetFeed(cursor string) ([]model.Post, string, error) {
 			IsPublic:       true,
 			ContentWarning: "plot spoilers",
 		},
+		{
+			ID:             "p4",
+			AuthorID:       "2",
+			AuthorUsername: "molly_millions",
+			Title:          "Listening party",
+			Content:        "bring your own playlist",
+			CreatedAt:      time.Now().Add(-5 * time.Hour),
+			Topics:         []string{"music", "events"},
+			Event: &model.Event{
+				Title:            "Listening party",
+				Location:         "cIRC #music",
+				Link:             "https://example.com/party",
+				StartAt:          time.Now().Add(50 * time.Hour).Truncate(time.Hour),
+				EndAt:            time.Now().Add(53 * time.Hour).Truncate(time.Hour),
+				UTCOffsetMinutes: 60,
+			},
+		},
 	}, "", nil
 }
 
@@ -243,7 +261,7 @@ func (m *MockClient) GetPostReplies(postID string) ([]model.Reply, error) {
 	}, nil
 }
 
-func (m *MockClient) CreatePost(content, title, slug string, topics []string, isPublic, isNSFW, repliesDisabled bool, contentWarning string, attachment *model.Attachment) (model.Post, error) {
+func (m *MockClient) CreatePost(content, title, slug string, topics []string, isPublic, isNSFW, repliesDisabled bool, contentWarning string, attachment *model.Attachment, event *model.Event) (model.Post, error) {
 	var attachments []model.Attachment
 	if attachment != nil {
 		attachments = []model.Attachment{*attachment}
@@ -261,6 +279,7 @@ func (m *MockClient) CreatePost(content, title, slug string, topics []string, is
 		ContentWarning:  contentWarning,
 		RepliesDisabled: repliesDisabled,
 		Attachments:     attachments,
+		Event:           event,
 	}, nil
 }
 
@@ -268,7 +287,7 @@ func (m *MockClient) DeletePost(postID string) error {
 	return nil // no-op: in-memory feed is rebuilt on each GetFeed call
 }
 
-func (m *MockClient) EditPost(postID, content, title string, topics []string, isPublic, isNSFW bool, contentWarning string, attachments []model.Attachment, attachmentTouched bool) error {
+func (m *MockClient) EditPost(postID, content, title string, topics []string, isPublic, isNSFW bool, contentWarning string, attachments []model.Attachment, attachmentTouched bool, event *model.Event, eventTouched bool) error {
 	return nil
 }
 
@@ -373,8 +392,8 @@ func (m *MockClient) GetGuildPosts(slug string, cursor string) ([]model.Post, st
 	return nil, "", nil
 }
 
-func (m *MockClient) CreateGuildPost(slug, content, title, postSlug string, topics []string) (model.Post, error) {
-	return model.Post{}, nil
+func (m *MockClient) CreateGuildPost(slug, content, title, postSlug string, topics []string, event *model.Event) (model.Post, error) {
+	return model.Post{Event: event}, nil
 }
 
 func (m *MockClient) GetGuildMembers(slug, cursor string) ([]model.GuildMember, string, error) {
@@ -394,6 +413,43 @@ func (m *MockClient) GetWatches(cursor string) ([]model.Watch, string, error) {
 }
 func (m *MockClient) WatchPost(postID string) error   { return nil }
 func (m *MockClient) UnwatchPost(postID string) error { return nil }
+
+func (m *MockClient) GetAttendance(postID string) (model.Attendance, error) {
+	return m.attendanceFor(postID), nil
+}
+
+func (m *MockClient) Attend(postID string) (model.Attendance, error) {
+	if m.attending == nil {
+		m.attending = map[string]bool{}
+	}
+	m.attending[postID] = true
+	return m.attendanceFor(postID), nil
+}
+
+func (m *MockClient) Unattend(postID string) (model.Attendance, error) {
+	delete(m.attending, postID)
+	return m.attendanceFor(postID), nil
+}
+
+func (m *MockClient) attendanceFor(postID string) model.Attendance {
+	count := 3
+	if m.attending[postID] {
+		count++
+	}
+	return model.Attendance{PostID: postID, Attending: m.attending[postID], AttendeesCount: count, Open: true}
+}
+
+func (m *MockClient) GetAttendees(postID, cursor string) ([]model.Attendee, string, error) {
+	out := []model.Attendee{
+		{UserID: "2", Username: "molly_millions"},
+		{UserID: "3", Username: "wintermute"},
+		{UserID: "4", Username: "case"},
+	}
+	if m.attending[postID] {
+		out = append(out, model.Attendee{UserID: mockUsers[0].ID, Username: mockUsers[0].Username})
+	}
+	return out, "", nil
+}
 
 func (m *MockClient) GetNotifications(cursor string, unreadOnly bool, types []string) ([]model.Notification, string, error) {
 	if !unreadOnly {

@@ -81,6 +81,9 @@ type SharedConfigMsg struct {
 	// DebugLog is the user's raw preference (config.Config.Debug), read by
 	// the settings screen only; it takes effect on the next launch.
 	DebugLog bool
+	// ConfirmExit is the user's raw preference (config.Config.ConfirmExit),
+	// read by the settings screen only; App gates q / ctrl+q on its own copy.
+	ConfirmExit bool
 	// DesktopNotifications is the user's raw preference
 	// (config.Config.DesktopNotifications), used by the settings screen to
 	// display/edit the toggle — see docs/53-desktop-notifications.md.
@@ -182,23 +185,9 @@ type LeaveChatroomsMsg struct{}
 // with unsaved changes. App.handleSettings calls UpdateSettings and returns
 // settingsSavedMsg or errMsg.
 type SaveSettingsMsg struct {
-	Settings                model.Settings
-	WanderLust              bool
-	FeedManualRefreshOnly   bool
-	TypingIndicatorsEnabled bool
-	DesktopNotifications    bool
-	ShowGlobeTab            bool
-	MaxThreadDepth          int
-	Timezone                string
-	ImageViewer             string
-	GraphicsProtocol        string
-	InlineImages            bool
-	Dithering               bool
-	KeywordAlerts           []string
-	HardBreakKey            string
-	RevealContentWarnings   bool
-	DebugLog                bool
-	RemoteChanged           bool // true when API-managed fields differ from the last saved baseline
+	Settings      model.Settings
+	Prefs         LocalPrefs
+	RemoteChanged bool // true when API-managed fields differ from the last saved baseline
 }
 
 // OpenKeywordEditorMsg is emitted by SettingsModel when Enter/Space is
@@ -375,3 +364,17 @@ type PathPromptCancelMsg struct{}
 // 'e' on the picker's "custom" row but starting from the post's colors
 // instead of the current theme's.
 type PreviewPostThemeMsg struct{ Palette theme.Palette }
+
+// ToggleAttendMsg is emitted by PostDetail when the user presses 'a' on a
+// post with an event, after it has applied the change optimistically.
+// Attend is the new state: true to attend, false to stop attending.
+type ToggleAttendMsg struct {
+	PostID string
+	Attend bool
+}
+
+// FetchAttendeesMsg is emitted by PostDetail when its attendee list is
+// opened (or must be refreshed) and App should load the first page.
+type FetchAttendeesMsg struct {
+	PostID string
+}

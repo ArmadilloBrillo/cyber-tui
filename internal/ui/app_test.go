@@ -2175,10 +2175,10 @@ func TestHandleSettings_ManualToAutoRestartsFeedPoll(t *testing.T) {
 	a := loggedInApp()
 	a.feedManualRefreshOnly = true
 
-	_, cmd, ok := a.handleSettings(screens.SaveSettingsMsg{
+	_, cmd, ok := a.handleSettings(screens.SaveSettingsMsg{Prefs: screens.LocalPrefs{
 		FeedManualRefreshOnly: false,
 		ImageViewer:           "terminal",
-	})
+	}})
 	if !ok || cmd == nil {
 		t.Fatal("expected handleSettings to handle SaveSettingsMsg with a non-nil cmd")
 	}
@@ -2716,7 +2716,7 @@ func (c *tooSoonPostClient) GetPost(postID string) (model.Post, error) {
 func TestCreatePostCmd_TooSoonConversion_ReturnsPostConvertedToNoteMsg(t *testing.T) {
 	a := NewApp(&tooSoonPostClient{MockClient: api.NewMockClient()})
 
-	msg := a.createPostCmd("hello", "", "", "", nil, true, false, false, nil)()
+	msg := a.createPostCmd("hello", "", "", "", nil, true, false, false, nil, nil)()
 	if _, ok := msg.(postConvertedToNoteMsg); !ok {
 		t.Fatalf("createPostCmd() = %T, want postConvertedToNoteMsg", msg)
 	}
@@ -2725,7 +2725,7 @@ func TestCreatePostCmd_TooSoonConversion_ReturnsPostConvertedToNoteMsg(t *testin
 func TestCreatePostCmd_NormalSuccess_ReturnsPostCreatedMsg(t *testing.T) {
 	a := NewApp(api.NewMockClient())
 
-	msg := a.createPostCmd("hello", "", "", "", nil, true, false, false, nil)()
+	msg := a.createPostCmd("hello", "", "", "", nil, true, false, false, nil, nil)()
 	if _, ok := msg.(postCreatedMsg); !ok {
 		t.Fatalf("createPostCmd() = %T, want postCreatedMsg", msg)
 	}
@@ -2739,7 +2739,7 @@ type createPostErrClient struct {
 	err error
 }
 
-func (c *createPostErrClient) CreatePost(content, title, slug string, topics []string, isPublic, isNSFW, repliesDisabled bool, contentWarning string, attachment *model.Attachment) (model.Post, error) {
+func (c *createPostErrClient) CreatePost(content, title, slug string, topics []string, isPublic, isNSFW, repliesDisabled bool, contentWarning string, attachment *model.Attachment, event *model.Event) (model.Post, error) {
 	return model.Post{}, c.err
 }
 func (c *createPostErrClient) CreateNote(content string, topics []string) (model.Note, error) {
@@ -2749,7 +2749,7 @@ func (c *createPostErrClient) CreateNote(content string, topics []string) (model
 func TestCreatePostCmd_RateLimited_ReturnsPostSubmitFailedMsg(t *testing.T) {
 	a := NewApp(&createPostErrClient{MockClient: api.NewMockClient(), err: api.ErrRateLimited})
 
-	msg := a.createPostCmd("hello", "", "", "", nil, true, false, false, nil)()
+	msg := a.createPostCmd("hello", "", "", "", nil, true, false, false, nil, nil)()
 	if _, ok := msg.(postSubmitFailedMsg); !ok {
 		t.Fatalf("createPostCmd() = %T, want postSubmitFailedMsg (editor must stay open)", msg)
 	}
@@ -2758,7 +2758,7 @@ func TestCreatePostCmd_RateLimited_ReturnsPostSubmitFailedMsg(t *testing.T) {
 func TestCreatePostCmd_Unauthorized_ReturnsActionErrMsg(t *testing.T) {
 	a := NewApp(&createPostErrClient{MockClient: api.NewMockClient(), err: api.ErrUnauthorized})
 
-	msg := a.createPostCmd("hello", "", "", "", nil, true, false, false, nil)()
+	msg := a.createPostCmd("hello", "", "", "", nil, true, false, false, nil, nil)()
 	if _, ok := msg.(actionErrMsg); !ok {
 		t.Fatalf("createPostCmd() = %T, want actionErrMsg so handleUnauthorized redirects to login", msg)
 	}
@@ -2800,7 +2800,7 @@ type editPostRecordingClient struct {
 	gotCW          string
 }
 
-func (c *editPostRecordingClient) EditPost(postID, content, title string, topics []string, isPublic, isNSFW bool, contentWarning string, attachments []model.Attachment, attachmentTouched bool) error {
+func (c *editPostRecordingClient) EditPost(postID, content, title string, topics []string, isPublic, isNSFW bool, contentWarning string, attachments []model.Attachment, attachmentTouched bool, event *model.Event, eventTouched bool) error {
 	c.gotAttachments = attachments
 	c.gotTouched = attachmentTouched
 	c.gotCW = contentWarning
@@ -2819,7 +2819,7 @@ func TestEditPostCmd_SendsAudioAttachment(t *testing.T) {
 	audio := model.Attachment{Type: "audio", Src: "https://youtu.be/dQw4w9WgXcQ", Origin: "youtube", Artist: "a", Title: "t"}
 	legacyImage := model.Attachment{Type: "image", Src: "https://example.com/pic.png"}
 
-	msg := a.editPostCmd("p1", "content", "title", "", nil, false, false, true, &audio, []model.Attachment{legacyImage})()
+	msg := a.editPostCmd("p1", "content", "title", "", nil, false, false, true, &audio, []model.Attachment{legacyImage}, nil, false)()
 	if _, ok := msg.(postEditedMsg); !ok {
 		t.Fatalf("editPostCmd() = %T, want postEditedMsg", msg)
 	}
@@ -2838,7 +2838,7 @@ func TestEditPostCmd_PassesContentWarning(t *testing.T) {
 	client := &editPostRecordingClient{MockClient: api.NewMockClient()}
 	a := NewApp(client)
 
-	msg := a.editPostCmd("p1", "content", "title", "spoilers", nil, false, false, false, nil, nil)()
+	msg := a.editPostCmd("p1", "content", "title", "spoilers", nil, false, false, false, nil, nil, nil, false)()
 	edited, ok := msg.(postEditedMsg)
 	if !ok {
 		t.Fatalf("editPostCmd() = %T, want postEditedMsg", msg)
@@ -7110,11 +7110,11 @@ func TestHandleSettings_SavingUnrelatedSettingPreservesProbedProtocol(t *testing
 	a.graphicsProtocol = imgview.ProtocolSixel
 	a.graphicsProtocolName = "" // auto — the only way DetectProtocol() ever gets consulted
 
-	_, cmd, ok := a.handleSettings(screens.SaveSettingsMsg{
+	_, cmd, ok := a.handleSettings(screens.SaveSettingsMsg{Prefs: screens.LocalPrefs{
 		GraphicsProtocol: "", // unchanged
 		Dithering:        true,
 		ImageViewer:      "terminal",
-	})
+	}})
 	if !ok || cmd == nil {
 		t.Fatal("expected handleSettings to handle SaveSettingsMsg with a non-nil cmd")
 	}
@@ -7154,24 +7154,24 @@ func TestHandleSettings_OutOfOrderSaveDoesNotClobberNewer(t *testing.T) {
 
 	var cmd1 tea.Cmd
 	var ok bool
-	_, cmd1, ok = a.handleSettings(screens.SaveSettingsMsg{
+	_, cmd1, ok = a.handleSettings(screens.SaveSettingsMsg{Prefs: screens.LocalPrefs{
 		WanderLust:       true,
 		Timezone:         "UTC+2",
 		ImageViewer:      "terminal",
 		GraphicsProtocol: "kitty", // unchanged from the pre-save value
-	})
+	}})
 	if !ok || cmd1 == nil {
 		t.Fatal("expected first SaveSettingsMsg to be handled")
 	}
 
 	var cmd2 tea.Cmd
-	_, cmd2, ok = a.handleSettings(screens.SaveSettingsMsg{
+	_, cmd2, ok = a.handleSettings(screens.SaveSettingsMsg{Prefs: screens.LocalPrefs{
 		WanderLust:       true,
 		Timezone:         "UTC+5:30",
 		MaxThreadDepth:   7,
 		ImageViewer:      "terminal",
 		GraphicsProtocol: "sixel", // the user's real, later edit
-	})
+	}})
 	if !ok || cmd2 == nil {
 		t.Fatal("expected second SaveSettingsMsg to be handled")
 	}
@@ -7296,10 +7296,10 @@ func TestHandleSettings_ChangingGraphicsProtocolOverrideReResolves(t *testing.T)
 	a.graphicsProtocol = imgview.ProtocolSixel
 	a.graphicsProtocolName = ""
 
-	_, cmd, ok := a.handleSettings(screens.SaveSettingsMsg{
+	_, cmd, ok := a.handleSettings(screens.SaveSettingsMsg{Prefs: screens.LocalPrefs{
 		GraphicsProtocol: "kitty", // changed
 		ImageViewer:      "terminal",
-	})
+	}})
 	if !ok || cmd == nil {
 		t.Fatal("expected handleSettings to handle SaveSettingsMsg with a non-nil cmd")
 	}
@@ -7535,7 +7535,7 @@ func TestHandleSettings_RevealContentWarningsPersists(t *testing.T) {
 	t.Setenv("USERPROFILE", dir)
 
 	a := loggedInApp()
-	_, cmd, ok := a.handleSettings(screens.SaveSettingsMsg{RevealContentWarnings: true, ImageViewer: "terminal"})
+	_, cmd, ok := a.handleSettings(screens.SaveSettingsMsg{Prefs: screens.LocalPrefs{RevealContentWarnings: true, ImageViewer: "terminal"}})
 	if !ok || cmd == nil {
 		t.Fatal("expected handleSettings to handle SaveSettingsMsg with a non-nil cmd")
 	}
@@ -7610,5 +7610,100 @@ func TestCreateReplyCmd_Forbidden_ShowsRepliesDisabled(t *testing.T) {
 	}
 	if msg.text != "replies are disabled on this post" || msg.level != notifyError {
 		t.Errorf("notifyMsg = %+v, want error-level replies-disabled text", msg)
+	}
+}
+
+// --- confirm exit ---
+
+func isQuitCmd(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	_, ok := cmd().(tea.QuitMsg)
+	return ok
+}
+
+func TestConfirmExit_OffQuitsImmediately(t *testing.T) {
+	for _, k := range []tea.KeyMsg{keyMsg("q"), {Type: tea.KeyCtrlQ}} {
+		next, cmd := loggedInApp().Update(k)
+		if !isQuitCmd(cmd) || next.(App).quitConfirmOpen {
+			t.Errorf("%v with confirmExit off: want immediate quit, no prompt", k)
+		}
+	}
+}
+
+func TestConfirmExit_OnPromptsThenResolves(t *testing.T) {
+	for _, k := range []tea.KeyMsg{keyMsg("q"), {Type: tea.KeyCtrlQ}} {
+		a := loggedInApp()
+		a.confirmExit = true
+		next, cmd := a.Update(k)
+		a = next.(App)
+		if isQuitCmd(cmd) || !a.quitConfirmOpen {
+			t.Fatalf("%v with confirmExit on: want prompt, no quit", k)
+		}
+
+		next, cmd = a.Update(keyMsg("x"))
+		if isQuitCmd(cmd) || !next.(App).quitConfirmOpen {
+			t.Errorf("unrelated key should be swallowed and keep the prompt open")
+		}
+
+		for _, cancel := range []tea.KeyMsg{keyMsg("n"), {Type: tea.KeyEsc}} {
+			next, cmd = a.Update(cancel)
+			if isQuitCmd(cmd) || next.(App).quitConfirmOpen {
+				t.Errorf("%v should close the prompt without quitting", cancel)
+			}
+		}
+
+		_, cmd = a.Update(keyMsg("y"))
+		if !isQuitCmd(cmd) {
+			t.Error("y should quit")
+		}
+	}
+}
+
+func TestConfirmExit_CtrlCStillQuitsImmediately(t *testing.T) {
+	a := loggedInApp()
+	a.confirmExit = true
+	next, cmd := a.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if !isQuitCmd(cmd) || next.(App).quitConfirmOpen {
+		t.Error("ctrl+c must quit immediately even with confirmExit on")
+	}
+}
+
+type slugSpyClient struct {
+	*api.MockClient
+	username, slug string
+}
+
+func (c *slugSpyClient) GetPostBySlug(username, slug string) (model.Post, error) {
+	c.username, c.slug = username, slug
+	return model.Post{ID: "p9", AuthorUsername: username, Slug: slug}, nil
+}
+
+func TestShowNotificationPost_NoPostID_LoadsBySlug(t *testing.T) {
+	client := &slugSpyClient{MockClient: api.NewMockClient()}
+	a := NewApp(client)
+	_, cmd, ok := a.handleNotifications(screens.ShowNotificationPostMsg{NotifID: "n1", PostSlug: "movie-night", AuthorUsername: "castle"})
+	if !ok || cmd == nil {
+		t.Fatal("expected the message to be handled with a cmd")
+	}
+	batch, isBatch := cmd().(tea.BatchMsg)
+	if !isBatch {
+		t.Fatal("expected a batch")
+	}
+	var loaded *urlPostLoadedMsg
+	for _, c := range batch {
+		if m, is := c().(urlPostLoadedMsg); is {
+			loaded = &m
+		}
+	}
+	if loaded == nil {
+		t.Fatal("expected a urlPostLoadedMsg from the batch")
+	}
+	if client.username != "castle" || client.slug != "movie-night" {
+		t.Errorf("GetPostBySlug(%q, %q), want (castle, movie-night)", client.username, client.slug)
+	}
+	if loaded.origin != screenNotifications {
+		t.Errorf("origin = %v, want screenNotifications", loaded.origin)
 	}
 }

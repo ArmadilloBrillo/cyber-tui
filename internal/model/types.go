@@ -88,6 +88,35 @@ type Post struct {
 	CreatedAt       time.Time
 	EditedAt        time.Time // zero value means never edited
 	Attachments     []Attachment
+	Event           *Event // nil = no event
+}
+
+// Event is the optional event an entry or guild thread carries (API v0.9.5).
+// UTCOffsetMinutes is the author's fixed offset, east positive; StartAt and
+// EndAt are absolute instants, EndAt zero when the event has no end.
+type Event struct {
+	Title            string
+	Location         string
+	Link             string
+	StartAt          time.Time
+	EndAt            time.Time
+	UTCOffsetMinutes int
+}
+
+// Attendance maps to GET/POST/DELETE /v1/posts/:id/attend. Open is whether
+// the viewer can still attend: until EndAt, or StartAt when there is no end.
+type Attendance struct {
+	PostID         string
+	Attending      bool
+	AttendeesCount int
+	Open           bool
+}
+
+// Attendee is one row of GET /v1/posts/:id/attendees.
+type Attendee struct {
+	UserID    string
+	Username  string
+	CreatedAt time.Time
 }
 
 // Reply maps to the reply shape returned by GET /v1/posts/:id/replies.
@@ -181,15 +210,23 @@ type TypingUser struct {
 
 // NotificationPrefs maps to the notifications sub-object in GET/PATCH /v1/settings.
 type NotificationPrefs struct {
-	Bookmark bool
-	Reply    bool
-	Poke     bool
+	Bookmark         bool
+	Reply            bool
+	Poke             bool
+	EventStarting    bool
+	EventAttending   bool
+	EventRescheduled bool
+	EventCancelled   bool
 }
 
 // Settings maps to the fields returned by GET /v1/settings.
 // KeyboardBindings is an opaque JSON object — not modelled yet.
 type Settings struct {
-	Notifications        NotificationPrefs
+	Notifications NotificationPrefs
+	// OtherNotifications holds the notifications keys the TUI does not model,
+	// sent back unchanged on PATCH so a save never resets toggles set on the
+	// website. Kept outside NotificationPrefs so that struct stays comparable.
+	OtherNotifications   map[string]any
 	FilterNSFW           bool
 	ShowFollowerCount    bool
 	AutoWatchOnReply     bool
@@ -322,23 +359,25 @@ type NotificationActor struct {
 // handle the UI shows as #slug. GuildName is the rarer display-name variant.
 type Notification struct {
 	ID                   string
-	Type                 string // "reply", "reply_mention", "post_mention", "thread_reply", "new_post_friend", "new_post_following", "new_follower", "unfollowed", "bookmark", "poke", "guild_new_thread", "guild_chat_message", "chat_mention", "dm_message", "supporter_granted", "supporter_removed", "hacker_granted", "hacker_removed", "image_permission_granted", "image_permission_removed", "attachment_permission_granted", "attachment_permission_removed", "system_ban", "graffiti_mention", "moderator_granted", "moderator_removed", "moderator_permissions_changed", "api_access_granted", "api_access_removed", "edit_access_granted", "edit_access_removed", "system_ban_lifted", "post_cooldown", "rate_limit_warning", "gift_received", "gift_sent", "keyword_match"
+	Type                 string // "reply", "reply_mention", "post_mention", "thread_reply", "new_post_friend", "new_post_following", "new_follower", "unfollowed", "bookmark", "poke", "guild_new_thread", "guild_chat_message", "chat_mention", "dm_message", "supporter_granted", "supporter_removed", "hacker_granted", "hacker_removed", "image_permission_granted", "image_permission_removed", "attachment_permission_granted", "attachment_permission_removed", "system_ban", "graffiti_mention", "moderator_granted", "moderator_removed", "moderator_permissions_changed", "api_access_granted", "api_access_removed", "edit_access_granted", "edit_access_removed", "system_ban_lifted", "post_cooldown", "rate_limit_warning", "gift_received", "gift_sent", "keyword_match", "event_starting", "event_attending", "event_rescheduled", "event_cancelled"
 	Read                 bool
 	CreatedAt            time.Time
 	Actor                NotificationActor
 	TargetID             string
-	TargetType           string // "post", "reply", or ""
-	ReplyID              string // populated for reply/thread_reply; the specific reply to highlight
-	ThreadAuthorUsername string // set for thread_reply; the original thread's author
-	GuildName            string // guild display name (seen on guild_new_thread)
-	GuildSlug            string // guild handle from metadata.guildSlug; set on guild reply/post notifications (with isGuildThread)
-	PostSlug             string // slug of the target post; enables deep-link and richer descriptions (v0.7+)
-	PostAuthorUsername   string // author of the target post; used with PostSlug for navigation (v0.7+)
-	PostContent          string // non-empty for post_mention; the text that mentioned you (v0.7+)
-	ReplyContent         string // non-empty for reply_mention; the reply text that mentioned you (v0.7+)
-	RoomSlug             string // chat_mention: metadata.roomSlug; the cIRC room to jump to
-	RoomName             string // chat_mention: metadata.roomName; display name of the room
-	MessageContent       string // non-empty for chat_mention; the chat message that mentioned you
-	Reason               string // explains system-only notifications (bans, cooldowns, rate-limit warnings, role changes, v0.8.5+); empty for actor-driven types
-	MatchedKeyword       string // non-empty for keyword_match; the configured keyword that was found
+	TargetType           string    // "post", "reply", or ""
+	ReplyID              string    // populated for reply/thread_reply; the specific reply to highlight
+	ThreadAuthorUsername string    // set for thread_reply; the original thread's author
+	GuildName            string    // guild display name (seen on guild_new_thread)
+	GuildSlug            string    // guild handle from metadata.guildSlug; set on guild reply/post notifications (with isGuildThread)
+	PostSlug             string    // slug of the target post; enables deep-link and richer descriptions (v0.7+)
+	PostAuthorUsername   string    // author of the target post; used with PostSlug for navigation (v0.7+)
+	PostContent          string    // non-empty for post_mention; the text that mentioned you (v0.7+)
+	ReplyContent         string    // non-empty for reply_mention; the reply text that mentioned you (v0.7+)
+	RoomSlug             string    // chat_mention: metadata.roomSlug; the cIRC room to jump to
+	RoomName             string    // chat_mention: metadata.roomName; display name of the room
+	MessageContent       string    // non-empty for chat_mention; the chat message that mentioned you
+	Reason               string    // explains system-only notifications (bans, cooldowns, rate-limit warnings, role changes, v0.8.5+); empty for actor-driven types
+	MatchedKeyword       string    // non-empty for keyword_match; the configured keyword that was found
+	EventTitle           string    // event_*: metadata.eventTitle
+	EventStartAt         time.Time // event_*: metadata.eventStartAt (epoch ms); zero if absent
 }

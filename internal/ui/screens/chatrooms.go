@@ -337,13 +337,13 @@ var baseSlashCommands = map[string]bool{
 	"/me": true, "/poke": true, "/hug": true, "/hi5": true, "/slap": true,
 	"/dice": true, "/coin": true, "/spin": true, "/8ball": true, "/fortune": true,
 	"/tarot": true, "/help": true,
-	"/gif": true, "/song": true, "/bork": true,
+	"/gif": true, "/song": true, "/bork": true, "/art": true,
 }
 
 // circOnlySlashCommands are additionally recognized in CIRC only — C-Mail's
 // server rejects them (see docs/00-latest-api-reference.md).
 var circOnlySlashCommands = map[string]bool{
-	"/mute": true, "/unmute": true, "/muted": true, "/unmuteall": true, "/art": true,
+	"/mute": true, "/unmute": true, "/muted": true, "/unmuteall": true,
 	"/localtime": true,
 }
 

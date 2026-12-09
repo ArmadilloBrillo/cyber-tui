@@ -46,10 +46,12 @@ type modalRenderer interface {
 	renderThemeEditor(a App) string
 	renderPathPrompt(a App) string
 	renderHelpModal(a App) string
+	renderQuitConfirm(a App) string
 	renderURLPicker(a App) string
 	renderIconPicker(a App) string
 	renderAttachURLPrompt(a App) string
 	renderSongPrompt(a App) string
+	renderEventPrompt(a App) string
 	renderKeywordEditor(a App) string
 	renderImageModal(a App) string
 	// InlineImageSlots returns the active screen's visible inline-image
@@ -75,6 +77,8 @@ func compositeOverlays(l modalRenderer, a *App, base string) string {
 		return overlayCenter(base, l.renderPathPrompt(*a), a.width, a.height)
 	case a.helpModalOpen:
 		return overlayCenter(base, l.renderHelpModal(*a), a.width, a.height)
+	case a.quitConfirmOpen:
+		return overlayCenter(base, l.renderQuitConfirm(*a), a.width, a.height)
 	case a.urlPickerOpen:
 		return overlayCenter(base, l.renderURLPicker(*a), a.width, a.height)
 	case a.iconPickerOpen:
@@ -83,6 +87,8 @@ func compositeOverlays(l modalRenderer, a *App, base string) string {
 		return overlayCenter(base, l.renderAttachURLPrompt(*a), a.width, a.height)
 	case a.songPromptOpen:
 		return overlayCenter(base, l.renderSongPrompt(*a), a.width, a.height)
+	case a.eventPromptOpen:
+		return overlayCenter(base, l.renderEventPrompt(*a), a.width, a.height)
 	case a.keywordEditorOpen:
 		return overlayCenter(base, l.renderKeywordEditor(*a), a.width, a.height)
 	}
