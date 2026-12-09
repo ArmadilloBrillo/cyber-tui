@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -485,12 +486,68 @@ func (l TabsLayout) renderAttachURLPrompt(a App) string {
 	return a.attachURLPrompt.View()
 }
 
+// Help modal frame: border (2 cols, 2 rows) + padding (2 cols); title and a
+// blank line above the scrolling rows; a blank line, the footer and the
+// version line below them.
+const (
+	helpKeyCol      = 14
+	helpChromeCols  = 4
+	helpChromeRows  = 2 + 2 + 3
+	helpMinDescCols = 10
+)
+
+// helpVisibleRows is how many scrolling rows fit the terminal; 0 means no
+// size is known yet, so nothing is capped.
+func helpVisibleRows(a App) int {
+	if a.height <= 0 {
+		return 0
+	}
+	return max(a.height-helpChromeRows, 1)
+}
+
+// helpMaxScroll is the largest scroll offset for the current content and
+// terminal size. Built from the same rows the modal renders, so the key
+// handler clamps to what is actually on screen.
+func helpMaxScroll(a App) int {
+	vis := helpVisibleRows(a)
+	if vis == 0 {
+		return 0
+	}
+	return max(len(TabsLayout{}.helpLines(a))-vis, 0)
+}
+
 func (l TabsLayout) renderHelpModal(a App) string {
-	title := theme.Title.Render("shortcuts")
+	lines := l.helpLines(a)
+	footer := "esc close"
+	if vis := helpVisibleRows(a); vis > 0 && len(lines) > vis {
+		off := min(max(a.helpScroll, 0), len(lines)-vis)
+		footer = fmt.Sprintf("esc close · ↑↓ scroll · %d-%d/%d", off+1, off+vis, len(lines))
+		lines = lines[off : off+vis]
+	}
+	body := lipgloss.JoinVertical(lipgloss.Left,
+		theme.Title.Render("shortcuts"),
+		"",
+		strings.Join(lines, "\n"),
+		"",
+		theme.Subtle.Render(footer),
+		renderedVersionLine,
+	)
+	return theme.ActiveBorder.Render(body)
+}
+
+// helpLines builds the help modal's scrolling rows (the global and screen
+// sections), with descriptions wrapped under themselves when the terminal
+// is too narrow for them.
+func (l TabsLayout) helpLines(a App) []string {
 	sectionStyle := theme.Subtle.Bold(true)
+	descW := a.width - helpChromeCols - helpKeyCol
 	row := func(key, desc string) string {
-		k := theme.Highlight.Render(fmt.Sprintf("%-14s", key))
-		return lipgloss.JoinHorizontal(lipgloss.Top, k, theme.Subtle.Render(desc))
+		k := theme.Highlight.Render(fmt.Sprintf("%-*s", helpKeyCol, key))
+		d := theme.Subtle
+		if a.width > 0 && descW >= helpMinDescCols && lipgloss.Width(desc) > descW {
+			d = d.Width(descW)
+		}
+		return lipgloss.JoinHorizontal(lipgloss.Top, k, d.Render(desc))
 	}
 
 	globalRows := append([]string{
@@ -514,7 +571,11 @@ func (l TabsLayout) renderHelpModal(a App) string {
 
 	section := func(title string, extra ...string) string {
 		parts := append([]string{sectionStyle.Render(title)}, hintRows(l.screenHints(&a), row)...)
-		parts = append(parts, extra...)
+		for _, e := range extra {
+			if !slices.Contains(parts, e) {
+				parts = append(parts, e)
+			}
+		}
 		return lipgloss.JoinVertical(lipgloss.Left, parts...)
 	}
 
@@ -629,17 +690,7 @@ func (l TabsLayout) renderHelpModal(a App) string {
 		}
 	}
 
-	body := lipgloss.JoinVertical(lipgloss.Left,
-		title,
-		"",
-		globalSection,
-		"",
-		localSection,
-		"",
-		theme.Subtle.Render("any key · close"),
-		renderedVersionLine,
-	)
-	return theme.ActiveBorder.Render(body)
+	return strings.Split(lipgloss.JoinVertical(lipgloss.Left, globalSection, "", localSection), "\n")
 }
 
 func (l TabsLayout) renderQuitConfirm(_ App) string {

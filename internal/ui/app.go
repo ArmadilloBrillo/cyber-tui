@@ -162,6 +162,7 @@ type App struct {
 
 	// helpModal state — open with '?', close with any key.
 	helpModalOpen bool
+	helpScroll    int // first visible row of the help modal's scrolling part
 
 	// quitConfirmOpen is set by q / ctrl+q when confirmExit is on.
 	quitConfirmOpen bool
@@ -1338,7 +1339,7 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 		}
 	case "?":
 		if a.active != screenLogin {
-			a.helpModalOpen = true
+			a.helpModalOpen, a.helpScroll = true, 0
 			return a, nil, true
 		}
 	case "o", "ctrl+o":
@@ -3305,9 +3306,30 @@ func (a *App) refreshViewports() {
 
 // --- help modal ---
 
-// handleHelpModalKey closes the help modal on any keypress.
-func (a App) handleHelpModalKey(_ tea.KeyMsg) (tea.Model, tea.Cmd) {
-	a.helpModalOpen = false
+// handleHelpModalKey scrolls the help modal or closes it (esc, ?, q, and
+// ctrl+c/ctrl+q as before); every other key is ignored so scrolling never
+// closes it by accident.
+func (a App) handleHelpModalKey(m tea.KeyMsg) (tea.Model, tea.Cmd) {
+	maxOff := helpMaxScroll(a)
+	page := max(helpVisibleRows(a), 1)
+	off := min(a.helpScroll, maxOff) // the terminal may have grown since
+	switch m.String() {
+	case "esc", "?", "q", "ctrl+c", "ctrl+q":
+		a.helpModalOpen = false
+	case "up", "k":
+		off--
+	case "down", "j":
+		off++
+	case "pgup":
+		off -= page
+	case "pgdown", " ":
+		off += page
+	case "g", "home":
+		off = 0
+	case "G", "end":
+		off = maxOff
+	}
+	a.helpScroll = min(max(off, 0), maxOff)
 	return a, nil
 }
 
