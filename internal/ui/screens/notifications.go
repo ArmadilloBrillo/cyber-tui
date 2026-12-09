@@ -29,7 +29,8 @@ type MarkAllNotifsReadMsg struct{}
 // ReplyID is non-empty for reply/thread_reply notifications; the app uses it to scroll
 // PostDetail to the specific reply after replies have loaded.
 // PostSlug and AuthorUsername come from v0.7 notification metadata and are threaded
-// through for future use (slug-based navigation, pre-fetched display).
+// through for slug-based navigation when PostID is empty (event notifications
+// may arrive without targetId).
 type ShowNotificationPostMsg struct {
 	PostID         string
 	NotifID        string
@@ -69,6 +70,7 @@ var notifCategories = []notifCategory{
 	{label: "social", types: []string{"new_follower", "unfollowed", "poke", "bookmark"}},
 	{label: "threads", types: []string{"reply", "thread_reply", "guild_new_thread", "guild_chat_message", "new_post_friend", "new_post_following"}},
 	{label: "c-mail", types: []string{"dm_message"}},
+	{label: "events", types: []string{"event_starting", "event_attending", "event_rescheduled", "event_cancelled"}},
 	{label: "account/system", types: []string{
 		"supporter_granted", "supporter_removed", "hacker_granted", "hacker_removed",
 		"image_permission_granted", "image_permission_removed",
@@ -537,7 +539,7 @@ func (m NotificationsModel) Update(msg tea.Msg) (NotificationsModel, tea.Cmd) {
 					func() tea.Msg { return ShowUserProfileMsg{Username: username} },
 				)
 			}
-			if n.TargetID == "" {
+			if n.TargetID == "" && (n.PostSlug == "" || n.PostAuthorUsername == "") {
 				return m, nil
 			}
 			// Optimistically mark as read and navigate to post.
@@ -698,8 +700,8 @@ func (m NotificationsModel) buildContent() (string, []int) {
 
 // notifSummary returns the action text for a notification. For post/reply
 // activity inside a guild it appends an " in #<guild>" clause (see withGuild).
-func notifSummary(n model.Notification) string {
-	base := baseNotifSummary(n)
+func notifSummary(n model.Notification, loc *time.Location) string {
+	base := baseNotifSummary(n, loc)
 	switch n.Type {
 	case "new_post_friend", "new_post_following", "reply", "thread_reply":
 		if g := guildLabel(n); g != "" {
@@ -738,7 +740,8 @@ func withGuild(base, guild string) string {
 }
 
 // baseNotifSummary returns the action text for a notification without any guild clause.
-func baseNotifSummary(n model.Notification) string {
+// loc is the viewer's location, used for event_rescheduled's new start.
+func baseNotifSummary(n model.Notification, loc *time.Location) string {
 	switch n.Type {
 	case "new_post_friend", "new_post_following":
 		return "published something."
@@ -828,6 +831,8 @@ func baseNotifSummary(n model.Notification) string {
 		return "sent you a gift."
 	case "gift_sent":
 		return "gift sent."
+	case "event_starting", "event_attending", "event_rescheduled", "event_cancelled":
+		return eventNotifSummary(n, loc)
 	case "keyword_match":
 		kw := `"` + n.MatchedKeyword + `"`
 		switch {
@@ -844,6 +849,38 @@ func baseNotifSummary(n model.Notification) string {
 		}
 	default:
 		return n.Type
+	}
+}
+
+// eventNotifSummary renders the event_* types as the website does. Without an
+// actor the row has no leading "@user", so the title leads instead.
+func eventNotifSummary(n model.Notification, loc *time.Location) string {
+	title := n.EventTitle
+	if title == "" {
+		title = "an event"
+	}
+	start := ""
+	if !n.EventStartAt.IsZero() {
+		start = " to " + FormatEventTimeShort(n.EventStartAt, OffsetMinutesAt(n.EventStartAt, loc))
+	}
+	actor := hasActor(n)
+	switch {
+	case n.Type == "event_starting" && actor:
+		return "started " + title + "."
+	case n.Type == "event_starting":
+		return title + " started."
+	case n.Type == "event_attending" && actor:
+		return "is attending " + title + "."
+	case n.Type == "event_attending":
+		return "someone is attending " + title + "."
+	case n.Type == "event_rescheduled" && actor:
+		return "moved " + title + start + "."
+	case n.Type == "event_rescheduled":
+		return title + " was moved" + start + "."
+	case actor:
+		return "cancelled " + title + "."
+	default:
+		return title + " was cancelled."
 	}
 }
 
@@ -897,6 +934,8 @@ func notifIcon(n model.Notification) string {
 		sym = "¤"
 	case "keyword_match":
 		sym = "⚑"
+	case "event_starting", "event_attending", "event_rescheduled", "event_cancelled":
+		sym = "◷"
 	default:
 		sym = "·"
 	}
@@ -915,12 +954,12 @@ func (m NotificationsModel) renderNotif(n model.Notification, selected bool) str
 	var left string
 	if hasActor(n) {
 		actor := theme.Highlight.Render("@" + n.Actor.Username)
-		summary := theme.Base.Render(" " + notifSummary(n))
+		summary := theme.Base.Render(" " + notifSummary(n, m.location()))
 		left = lipgloss.JoinHorizontal(lipgloss.Top, dot, actor, summary)
 	} else {
 		// System-only notifications (v0.8.5+) carry no actor — render the
 		// summary alone rather than an empty or literal "@system" handle.
-		summary := theme.Base.Render(notifSummary(n))
+		summary := theme.Base.Render(notifSummary(n, m.location()))
 		left = lipgloss.JoinHorizontal(lipgloss.Top, dot, summary)
 	}
 	var line string
@@ -988,8 +1027,8 @@ func notifPreview(n model.Notification, max int) string {
 // Notifications-tab row minus the icon and timestamp: "@actor <summary>" (or
 // just "<summary>" for actorless system notifications), plus " — <preview>"
 // when the notification carries body text.
-func NotifToastText(n model.Notification) string {
-	s := notifSummary(n)
+func NotifToastText(n model.Notification, loc *time.Location) string {
+	s := notifSummary(n, loc)
 	if hasActor(n) {
 		s = "@" + n.Actor.Username + " " + s
 	}
