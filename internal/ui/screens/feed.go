@@ -2,6 +2,7 @@ package screens
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,6 +57,7 @@ type SubmitNewPostMsg struct {
 	IsNSFW          bool
 	RepliesDisabled bool
 	AudioAttachment *model.Attachment // nil = no audio attachment
+	Event           *model.Event      // nil = no event
 }
 
 // SubmitPostEditMsg is emitted when the user submits an edit to an existing
@@ -78,6 +80,9 @@ type SubmitPostEditMsg struct {
 	// image attachment) — re-sent alongside AudioAttachment when
 	// AttachmentTouched, since the API replaces the whole array.
 	OtherAttachments []model.Attachment
+	// Event is sent only when EventTouched; nil then removes the event.
+	Event        *model.Event
+	EventTouched bool
 }
 
 type FeedModel struct {
@@ -139,16 +144,26 @@ func NewFeedModel() FeedModel {
 	}
 }
 
+// withEventsTopic re-adds the server-managed "events" topic that
+// ParseTopics strips, so a locally merged edit matches what the server stores.
+func withEventsTopic(topics []string, e *model.Event) []string {
+	if e == nil {
+		return topics
+	}
+	return append(slices.Clone(topics), "events")
+}
+
 // ParseTopics splits a comma-separated topic string and caps the result at 3.
 // Empty parts are ignored. Leading/trailing whitespace is trimmed. Topics are
 // lowercased here — the field itself preserves whatever case was typed (see
 // filterSlugCharsKeyMsg), matching the API's documented "must be lowercase"
-// rule only at this submit boundary.
+// rule only at this submit boundary. The server-managed "events" topic is
+// dropped.
 func ParseTopics(s string) []string {
 	var out []string
 	for _, part := range strings.Split(s, ",") {
 		t := strings.ToLower(strings.TrimSpace(part))
-		if t != "" {
+		if t != "" && t != "events" {
 			out = append(out, t)
 		}
 	}
@@ -344,7 +359,7 @@ func (m FeedModel) SelectedRepliesDisabled() bool {
 // untouched. Attachments is only applied when attachmentsTouched — the edit
 // didn't change them server-side otherwise, so the cached value is already
 // correct (see EditPost's own attachmentTouched).
-func (m FeedModel) ApplyPostEdit(postID, content, title, contentWarning string, topics []string, isPublic, isNSFW bool, editedAt time.Time, attachments []model.Attachment, attachmentsTouched bool) FeedModel {
+func (m FeedModel) ApplyPostEdit(postID, content, title, contentWarning string, topics []string, isPublic, isNSFW bool, editedAt time.Time, attachments []model.Attachment, attachmentsTouched bool, event *model.Event, eventTouched bool) FeedModel {
 	for i, p := range m.posts {
 		if p.ID == postID {
 			p.Content = content
@@ -357,6 +372,10 @@ func (m FeedModel) ApplyPostEdit(postID, content, title, contentWarning string, 
 			if attachmentsTouched {
 				p.Attachments = attachments
 			}
+			if eventTouched {
+				p.Event = event
+			}
+			p.Topics = withEventsTopic(topics, p.Event)
 			m.posts[i] = p
 			break
 		}
@@ -495,6 +514,21 @@ func (m FeedModel) SetPanelAudioAttachment(a model.Attachment) FeedModel {
 	return m
 }
 
+// PanelEvent returns the panel's pending event and, when editing, the
+// post's saved event.
+func (m FeedModel) PanelEvent() (pending, original *model.Event) {
+	return m.panel.PendingEvent(), m.panel.OriginalEvent()
+}
+
+// SetPanelEvent sets or (nil) removes the panel's pending event.
+func (m FeedModel) SetPanelEvent(e *model.Event) FeedModel {
+	m.panel = m.panel.SetPendingEvent(e)
+	if m.ready {
+		m.viewport.Height = m.viewportHeight()
+	}
+	return m
+}
+
 // PanelAudioAttachment returns the panel's pending audio attachment, if any.
 func (m FeedModel) PanelAudioAttachment() *model.Attachment { return m.panel.PendingAudio() }
 
@@ -579,11 +613,12 @@ func (m FeedModel) Update(msg tea.Msg) (FeedModel, tea.Cmd) {
 		attachmentTouched := m.panel.AttachmentTouched()
 		audioAttachment := m.panel.PendingAudio()
 		otherAttachments := m.panel.OtherAttachments()
+		event, eventTouched := m.panel.PendingEvent(), m.panel.EventTouched()
 		if m.editingPostID != "" {
 			postID := m.editingPostID
 			m = m.closeCompose()
 			return m, func() tea.Msg {
-				return SubmitPostEditMsg{PostID: postID, Content: content, Title: title, ContentWarning: contentWarning, Topics: topics, IsPublic: isPublic, IsNSFW: isNSFW, AttachmentTouched: attachmentTouched, AudioAttachment: audioAttachment, OtherAttachments: otherAttachments}
+				return SubmitPostEditMsg{PostID: postID, Content: content, Title: title, ContentWarning: contentWarning, Topics: topics, IsPublic: isPublic, IsNSFW: isNSFW, AttachmentTouched: attachmentTouched, AudioAttachment: audioAttachment, OtherAttachments: otherAttachments, Event: event, EventTouched: eventTouched}
 			}
 		}
 		slug := m.panel.SlugValue()
@@ -593,7 +628,7 @@ func (m FeedModel) Update(msg tea.Msg) (FeedModel, tea.Cmd) {
 		// their work (see postSubmitFailedMsg in app.go).
 		m.panel = m.panel.MarkSubmitting()
 		return m, func() tea.Msg {
-			return SubmitNewPostMsg{Content: content, Title: title, ContentWarning: contentWarning, Slug: slug, Topics: topics, IsPublic: isPublic, IsNSFW: isNSFW, RepliesDisabled: noReplies, AudioAttachment: audioAttachment}
+			return SubmitNewPostMsg{Content: content, Title: title, ContentWarning: contentWarning, Slug: slug, Topics: topics, IsPublic: isPublic, IsNSFW: isNSFW, RepliesDisabled: noReplies, AudioAttachment: audioAttachment, Event: event}
 		}
 
 	case ComposeSaveAsNoteMsg:
@@ -943,6 +978,17 @@ type feedBodyCacheEntry struct {
 	inlineImagesEnabled bool
 	revealCW            bool
 	themeName           string
+	eventKey            string // eventCacheKey: the event plus the minute, since its status text ages
+}
+
+// eventCacheKey identifies what a card's event line was rendered from: the
+// event itself and the current minute, as status text like "in 3h 20m"
+// changes once a minute. Empty for posts without an event.
+func eventCacheKey(e *model.Event, now time.Time) string {
+	if e == nil {
+		return ""
+	}
+	return fmt.Sprintf("%+v@%d", *e, now.Truncate(time.Minute).Unix())
 }
 
 // evictStaleBodyCache drops bodyCache entries for posts no longer present in
@@ -967,14 +1013,15 @@ func (m FeedModel) renderPost(p model.Post, selected bool) (string, []postImageS
 	_, bookmarked := m.bookmarkedPostIDs[p.ID]
 	_, watched := m.watchedPostIDs[p.ID]
 	topics := strings.Join(p.Topics, ",")
+	eventKey := eventCacheKey(p.Event, timeNow())
 
 	body, imgSlots, ok := "", []postImageSlot(nil), false
-	if e, hit := m.bodyCache[p.ID]; hit && e.width == m.width && e.bookmarked == bookmarked && e.watched == watched && e.content == p.Content && e.title == p.Title && e.contentWarning == p.ContentWarning && e.topics == topics && e.isPublic == p.IsPublic && e.isNSFW == p.IsNSFW && e.repliesDisabled == p.RepliesDisabled && e.editedAt.Equal(p.EditedAt) && e.inlineImagesEnabled == m.inlineImagesEnabled && e.revealCW == m.revealCW && e.themeName == theme.CurrentName() {
+	if e, hit := m.bodyCache[p.ID]; hit && e.width == m.width && e.bookmarked == bookmarked && e.watched == watched && e.content == p.Content && e.title == p.Title && e.contentWarning == p.ContentWarning && e.topics == topics && e.isPublic == p.IsPublic && e.isNSFW == p.IsNSFW && e.repliesDisabled == p.RepliesDisabled && e.editedAt.Equal(p.EditedAt) && e.inlineImagesEnabled == m.inlineImagesEnabled && e.revealCW == m.revealCW && e.themeName == theme.CurrentName() && e.eventKey == eventKey {
 		body, imgSlots, ok = e.body, e.imgSlots, true
 	}
 	if !ok {
 		body, imgSlots = renderPostBody(p, bookmarked, watched, m.width, m.location(), m.timeDisplayFormat, postMaxBodyLines, m.inlineImagesEnabled, m.revealCW)
-		m.bodyCache[p.ID] = feedBodyCacheEntry{body: body, imgSlots: imgSlots, width: m.width, bookmarked: bookmarked, watched: watched, content: p.Content, title: p.Title, contentWarning: p.ContentWarning, topics: topics, isPublic: p.IsPublic, isNSFW: p.IsNSFW, repliesDisabled: p.RepliesDisabled, editedAt: p.EditedAt, inlineImagesEnabled: m.inlineImagesEnabled, revealCW: m.revealCW, themeName: theme.CurrentName()}
+		m.bodyCache[p.ID] = feedBodyCacheEntry{body: body, imgSlots: imgSlots, width: m.width, bookmarked: bookmarked, watched: watched, content: p.Content, title: p.Title, contentWarning: p.ContentWarning, topics: topics, isPublic: p.IsPublic, isNSFW: p.IsNSFW, repliesDisabled: p.RepliesDisabled, editedAt: p.EditedAt, inlineImagesEnabled: m.inlineImagesEnabled, revealCW: m.revealCW, themeName: theme.CurrentName(), eventKey: eventKey}
 	}
 
 	boxStyle := theme.Border

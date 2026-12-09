@@ -520,7 +520,7 @@ func (l TabsLayout) renderHelpModal(a App) string {
 			if a.feed.ComposeEditing() {
 				toggles = "tick public / nsfw / bork"
 			}
-			localSection = section("feed (compose)", row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break"), row("tab, space", toggles))
+			localSection = section("feed (compose)", row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break"), row("tab, space", toggles), row("ctrl+e", "event"))
 		} else {
 			localSection = section("feed",
 				row("p", "view profile"),
@@ -531,7 +531,11 @@ func (l TabsLayout) renderHelpModal(a App) string {
 		}
 	case screenPostDetail:
 		if a.postDetail.ComposeActive() {
-			localSection = section("post detail (compose)", row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break"))
+			rows := []string{row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break")}
+			if a.postDetail.EditPanelActive() {
+				rows = append(rows, row("ctrl+e", "event"))
+			}
+			localSection = section("post detail (compose)", rows...)
 		} else {
 			localSection = section("post detail",
 				row("Enter", "reveal CW post"),
@@ -539,6 +543,8 @@ func (l TabsLayout) renderHelpModal(a App) string {
 				row("e", "edit own, <5min"),
 				row("p", "view profile"),
 				row("c", "message"),
+				row("a", "attend event"),
+				row("A", "who's attending"),
 			)
 		}
 	case screenProfile:
@@ -573,7 +579,7 @@ func (l TabsLayout) renderHelpModal(a App) string {
 		localSection = section("bookmarks")
 	case screenGuilds:
 		if a.guilds.ComposeActive() {
-			localSection = section("guilds (compose)", row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break"))
+			localSection = section("guilds (compose)", row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break"), row("ctrl+e", "event"))
 		} else if a.guilds.IsBrowsingMembers() {
 			localSection = section("guilds (members)", row("enter", "view profile"))
 		} else if a.guilds.IsBrowsingGuild() {
@@ -661,6 +667,10 @@ func (l TabsLayout) renderIconPicker(a App) string {
 
 func (l TabsLayout) renderSongPrompt(a App) string {
 	return a.songPrompt.View()
+}
+
+func (l TabsLayout) renderEventPrompt(a App) string {
+	return a.eventPrompt.View()
 }
 
 func (l TabsLayout) renderKeywordEditor(a App) string {

@@ -17,6 +17,10 @@ import (
 
 const postMaxBodyLines = 4
 
+// timeNow is time.Now, swappable in tests that need event status text to
+// change between renders.
+var timeNow = time.Now
+
 // RenderPost renders a model.Post as a bordered card matching the feed style.
 // selected controls the border colour (active vs inactive).
 // bookmarked adds a [★] badge; watched adds a [◉] badge — both in the header.
@@ -50,7 +54,7 @@ func renderPostBody(p model.Post, bookmarked bool, watched bool, width int, loc 
 	left := lipgloss.JoinHorizontal(lipgloss.Top,
 		theme.Highlight.Render("@"+p.AuthorUsername),
 		theme.Subtle.Render("  "+displayTime(p.CreatedAt, loc, timeFormat, false)+editedSuffix(p.EditedAt)),
-	) + imageIcon(p.Attachments, p.Content) + audioIcon(p.Attachments) + bookmarkIcon(bookmarked) + watchIcon(watched)
+	) + imageIcon(p.Attachments, p.Content) + audioIcon(p.Attachments) + eventIcon(p.Event) + bookmarkIcon(bookmarked) + watchIcon(watched)
 	var rightParts []string
 	switch p.RepliesCount {
 	case 1:
@@ -99,6 +103,9 @@ func renderPostBody(p model.Post, bookmarked bool, watched bool, width int, loc 
 	}
 	if p.Title != "" && !gated {
 		rows = append(rows, theme.Highlight.Render(p.Title))
+	}
+	if p.Event != nil && !gated {
+		rows = append(rows, eventCardLine(p, innerWidth, timeNow()))
 	}
 	// 1 = the card's own top border row, added by RenderPost/FeedModel.renderPost.
 	lineBase := 1 + lipgloss.Height(lipgloss.JoinVertical(lipgloss.Left, rows...))
@@ -227,6 +234,40 @@ func audioIcon(attachments []model.Attachment) string {
 		}
 	}
 	return ""
+}
+
+// eventIcon returns a ◷ icon (with leading spaces) when the post has an event, else "".
+func eventIcon(e *model.Event) string {
+	if e == nil {
+		return ""
+	}
+	return "  " + theme.Highlight.Render("◷")
+}
+
+// eventCardLine renders the one-line event summary under a card's title:
+// "◷ <title> · Thu 24 Dec 19:00 UTC+1 · in 15d 4h · <location>". The event
+// title is left out when it only repeats the post title.
+func eventCardLine(p model.Post, innerWidth int, now time.Time) string {
+	e := *p.Event
+	line := "◷ "
+	if e.Title != "" && !sameTitle(e.Title, p.Title) {
+		line += e.Title + " · "
+	}
+	line += FormatEventTimeShort(e.StartAt, e.UTCOffsetMinutes) + " · " + EventStatusText(e, now)
+	if e.Location != "" {
+		line += " · " + e.Location
+	}
+	if innerWidth > 0 {
+		line = ansi.Truncate(line, innerWidth, "…")
+	}
+	return theme.Subtle.Render(line)
+}
+
+// sameTitle compares titles loosely: real posts pair "saturday stream." with
+// an event titled "saturday stream".
+func sameTitle(a, b string) bool {
+	norm := func(s string) string { return strings.TrimRight(strings.ToLower(strings.TrimSpace(s)), ".!?…:; ") }
+	return norm(a) == norm(b)
 }
 
 // bookmarkIcon returns a ★ icon (with leading spaces) when bookmarked, else "".
