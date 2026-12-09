@@ -561,6 +561,70 @@ func TestHandleKeys_O_SingleURL_NoPicker(t *testing.T) {
 	}
 }
 
+func TestHandleKeys_ShiftO_SingleURL_CopiesWithoutPicker(t *testing.T) {
+	a := loggedInApp()
+	a.feed = a.feed.SetPosts([]model.Post{{ID: "p1", Content: "[link](https://example.com)"}}, "")
+	a2, _, _ := a.handleKeys(keyMsg("O"))
+	if a2.urlPickerOpen || a2.notifyText != "Copied link to clipboard" {
+		t.Errorf("picker open = %v, notice = %q; want no picker and the copy notice", a2.urlPickerOpen, a2.notifyText)
+	}
+}
+
+func TestHandleKeys_ShiftO_SSH_RefusesCopy(t *testing.T) {
+	a := loggedInApp()
+	a.ephemeral = true
+	a.feed = a.feed.SetPosts([]model.Post{{ID: "p1", Content: "[link](https://example.com)"}}, "")
+	a2, _, _ := a.handleKeys(keyMsg("O"))
+	if a2.notifyText != "Copying links is disabled in SSH sessions" {
+		t.Errorf("notice = %q, want the SSH notice", a2.notifyText)
+	}
+}
+
+func TestHandleKeys_ShiftO_MultipleURLs_CopyPicker(t *testing.T) {
+	a := loggedInApp()
+	a.graphicsProtocol = imgview.ProtocolKitty
+	a.feed = a.feed.SetPosts([]model.Post{{ID: "p1", Content: "[a](https://one.com) ![b](https://x.com/b.png)"}}, "")
+	a2, _, _ := a.handleKeys(keyMsg("O"))
+	if !a2.urlPickerOpen || !a2.urlPickerCopy {
+		t.Fatalf("picker open = %v, copy = %v; want both true", a2.urlPickerOpen, a2.urlPickerCopy)
+	}
+	if out := ansi.Strip(TabsLayout{}.renderURLPicker(*a2)); !strings.Contains(out, "copy url") || !strings.Contains(out, "enter copy") {
+		t.Errorf("copy picker should say copy url / enter copy:\n%s", out)
+	}
+	a2.urlPickerCursor = 1 // the image: enter must copy, not open the viewer
+	gen := a2.imageFetchGen
+	m, _ := a2.handleURLPickerKey(tea.KeyMsg{Type: tea.KeyEnter})
+	a3 := m.(App)
+	if a3.urlPickerOpen || a3.urlPickerCopy || a3.imageFetchGen != gen || a3.notifyText != "Copied link to clipboard" {
+		t.Errorf("open = %v, copy = %v, image fetched = %v, notice = %q; want closed, copied, no fetch",
+			a3.urlPickerOpen, a3.urlPickerCopy, a3.imageFetchGen != gen, a3.notifyText)
+	}
+}
+
+func TestURLPicker_EscClearsCopyMode(t *testing.T) {
+	a := loggedInApp()
+	a.urlPickerOpen, a.urlPickerCopy = true, true
+	a.urlPickerItems = []string{"https://one.com", "https://two.com"}
+	m, _ := a.handleURLPickerKey(tea.KeyMsg{Type: tea.KeyEsc})
+	if a2 := m.(App); a2.urlPickerOpen || a2.urlPickerCopy {
+		t.Errorf("open = %v, copy = %v after esc; want both false", a2.urlPickerOpen, a2.urlPickerCopy)
+	}
+}
+
+func TestURLPicker_OpenMode_YCopies(t *testing.T) {
+	a := loggedInApp()
+	a.urlPickerOpen = true
+	a.urlPickerItems = []string{"https://one.com", "https://two.com"}
+	if out := ansi.Strip(TabsLayout{}.renderURLPicker(a)); !strings.Contains(out, "open url") || !strings.Contains(out, "y copy") {
+		t.Errorf("open picker should say open url / y copy:\n%s", out)
+	}
+	m, _ := a.handleURLPickerKey(keyMsg("y"))
+	a2 := m.(App)
+	if a2.urlPickerOpen || a2.notifyText != "Copied link to clipboard" {
+		t.Errorf("open = %v, notice = %q; want closed with the copy notice", a2.urlPickerOpen, a2.notifyText)
+	}
+}
+
 func TestHandleKeys_O_MultipleURLs_OpensPicker(t *testing.T) {
 	a := loggedInApp()
 	a.feed = a.feed.SetPosts([]model.Post{

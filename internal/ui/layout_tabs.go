@@ -562,6 +562,7 @@ func (l TabsLayout) helpLines(a App) []string {
 		row("x / i", "export / import custom theme (in theme picker)"),
 		row("v", "density"),
 		row("o", "open url"),
+		row("O", "copy url"),
 		row("ctrl+]", "icon picker"),
 		row("ctrl+g", "attach image/gif"),
 		row("ctrl+j", "attach song (circ, supporter)"),
@@ -700,7 +701,10 @@ func (l TabsLayout) renderQuitConfirm(_ App) string {
 }
 
 func (l TabsLayout) renderURLPicker(a App) string {
-	title := theme.Title.Render("open url")
+	title, hint := "open url", "↑↓ select   enter open   y copy   esc cancel"
+	if a.urlPickerCopy {
+		title, hint = "copy url", "↑↓ select   enter copy   esc cancel"
+	}
 	items := make([]string, len(a.urlPickerItems))
 	for i, u := range a.urlPickerItems {
 		display := u
@@ -716,9 +720,8 @@ func (l TabsLayout) renderURLPicker(a App) string {
 			items[i] = theme.Subtle.Render("  " + display)
 		}
 	}
-	hint := theme.Subtle.Render("↑↓ select   enter open   esc cancel")
-	rows := append([]string{title, ""}, items...)
-	rows = append(rows, "", hint)
+	rows := append([]string{theme.Title.Render(title), ""}, items...)
+	rows = append(rows, "", theme.Subtle.Render(hint))
 	return theme.ActiveBorder.Render(lipgloss.JoinVertical(lipgloss.Left, rows...))
 }
 

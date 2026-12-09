@@ -1012,3 +1012,10 @@ func TestHelpModal_FeedListsMessageOnce(t *testing.T) {
 		t.Errorf("\"message\" appears %d times in the feed help, want 1", n)
 	}
 }
+
+func TestHelpModal_ListsCopyURL(t *testing.T) {
+	out := ansi.Strip(TabsLayout{}.renderHelpModal(loggedInApp()))
+	if !strings.Contains(out, "copy url") {
+		t.Error("help should list O copy url")
+	}
+}
