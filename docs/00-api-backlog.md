@@ -1,6 +1,6 @@
 # API Backlog — Outstanding Features & Known Issues
 
-Tracks gaps between the cyberspace.online API (v0.9.4) and what is currently implemented in the TUI client.
+Tracks gaps between the cyberspace.online API (v0.9.5) and what is currently implemented in the TUI client.
 Update this file whenever a feature is implemented or an issue is discovered/resolved.
 
 ---
@@ -35,6 +35,7 @@ These bugs exist in the server — no client-side fix is possible. Report to the
 | `/docs.md` | GET | **Resolved — client updated same day** | `docs.md` now reports v0.8.10 live (previous snapshot on file was v0.8.9, one version behind — that jump wasn't separately logged here). Real content changes: `isSupporter` on `GET /v1/users/me`/`GET /v1/users/:username` (already implemented, feature 48); 4 new notification types (`guild_chat_message`, `moderator_permissions_changed`, `edit_access_granted`/`edit_access_removed`, `gift_received`/`gift_sent`) — **client updated same day**, see Notifications v0.8.10 row below; `GET /v1/cmail` conversations now flag a departed `otherUser` with `deleted: true` — **client updated same day**, see C-Mail section below. | 2026-09-16 |
 | `/docs.md` | GET | **Resolved — client updated same day** | `docs.md` now reports v0.8.11 live. Only content change: `GET /v1/notifications/unread-count`'s docs now state that switched-off notification types never affect `exact` (example given: `{ "count": 2, "exact": true }` with 2 visible unread and a muted pile) — fixes the count/list skew logged in the `/v1/notifications` vs `/v1/notifications/unread-count` row above. `docs/00-latest-api-reference.md` re-fetched and diffed (only the version header and this one paragraph changed); the TUI's client-side pagination workaround for the same bug was reverted the same day, back to calling `GetUnreadNotificationCount()` directly. | 2026-09-22 |
 | `/docs.md` | GET | **Resolved** | `docs.md` now reports v0.9.4 live (previous snapshot on file was v0.9.2; v0.9.3 was never captured). `docs/00-latest-api-reference.md` re-fetched and diffed, see `docs/api-diff-v0.9.2-to-v0.9.4.diff`. Changes: `repliesDisabled` on entries, `/spin` and `/tarot` commands, `isTarot`/`tarot` message fields. Added to the API v0.9.4 section below; plan in `docs/61-api-v0.9.4.md`. | 2026-11-19 |
+| `/docs.md` | GET | **Resolved** | `docs.md` now reports v0.9.5 live. `docs/00-latest-api-reference.md` re-fetched and diffed, see `docs/api-diff-v0.9.4-to-v0.9.5.diff`. Changes: events on entries and guild threads (attend, attendees, four event notification types), `/art` allowed in C-Mail, `/8ball` question optional. Added to the API v0.9.5 section below. Re-checked 2026-12-09: live spec still v0.9.5, identical to the snapshot. | 2026-12-08 |
 
 ---
 
@@ -336,7 +337,20 @@ Changes from v0.9.2, see `docs/api-diff-v0.9.2-to-v0.9.4.diff`. Plan in `docs/61
 | `repliesDisabled` on entries (read) | Entries carry `repliesDisabled: true` when nobody can reply, the author included. `POST /v1/replies` returns `403` for such an entry; clients should hide their reply action. | **Done**: `r` shows a notice instead of opening compose in feed and post detail, the reply hint is hidden, `[replies off]` badge on feed cards and the full post, a 403 from `POST /v1/replies` shows the same notice. See `docs/61-api-v0.9.4.md` Stories 1-2 |
 | `repliesDisabled` on entries (create) | Optional boolean on `POST /v1/posts`. Fixed once published: sending it on `PATCH /v1/posts/:id` returns `400`. | **Done**: `[ ] no replies` toggle in the new-post compose panel (hidden and skipped by tab when editing), sent as `repliesDisabled` only when ticked. See `docs/61-api-v0.9.4.md` Story 3 |
 | `/spin` command | cIRC and C-Mail. Spins the bottle: in cIRC it points at an awake room member, alone at you or nobody; in C-Mail at either participant. | **Done**: allowed in cIRC and C-Mail. See `docs/61-api-v0.9.4.md` Story 4 |
-| `/tarot [question]` command | cIRC and C-Mail. Posts `pulled <card>: <fortune>`. Messages carry `isTarot` and a `tarot` object (`id`, `name`, `reversed`, `fortune`, `image`, `keywords`, `meaning`); `content` is complete on its own, so the client renders from `content` and does not parse `tarot`. | Planned (Story 4) |
+| `/tarot [question]` command | cIRC and C-Mail. Posts `pulled <card>: <fortune>`. Messages carry `isTarot` and a `tarot` object (`id`, `name`, `reversed`, `fortune`, `image`, `keywords`, `meaning`); `content` is complete on its own, so the client renders from `content` and does not parse `tarot`. | **Done**: allowed in cIRC and C-Mail, rendered from `content`. See `docs/61-api-v0.9.4.md` Story 4 |
+
+### API v0.9.5 (2026-12-08)
+
+Changes from v0.9.4, see `docs/api-diff-v0.9.4-to-v0.9.5.diff`. Plans in `docs/plan-events.md` and `docs/plan-cmail-art.md`.
+
+| Area | Description | Priority |
+|---|---|---|
+| `event` on entries and guild threads | One event per entry or thread: `title`, `location`, `link`, `startAt`, `endAt`, `utcOffsetMinutes`. Set on create, replaced or removed (`null`) on `PATCH /v1/posts/:id`. The server manages the `events` topic. | **Done**: event box on the full post (time at the author's offset and the reader's own zone), event icon in feed, profile and bookmark lists, `ctrl+e` in compose to add, edit or remove an event (feed new post, post edit, guild new thread). See `docs/plan-events.md` |
+| `GET`/`POST`/`DELETE /v1/posts/:id/attend` | Attendance status (`attending`, `attendeesCount`, `open`), attend and stop attending. | **Done**: `a` on the full post toggles attendance; the box shows the going count and whether attendance is open |
+| `GET /v1/posts/:id/attendees` | Cursor-paginated attendee list, earliest first. | **Done**: `A` on the full post opens the list, refetched on every open together with the going count |
+| Event notifications | `event_attending`, `event_starting`, `event_rescheduled`, `event_cancelled`; `metadata` carries `eventTitle`, `eventStartAt`, `postSlug`, `authorUsername`. | **Done**: summary text and icon in the notifications list, and an `events` category in the filter panel (`f`) |
+| `/art` in C-Mail | `/art <ascii art>` no longer cIRC only. | **Done**: allowed in C-Mail, drawn verbatim inside the chat bubble and cut to its width. See `docs/plan-cmail-art.md` |
+| `/8ball [question]` | The question is now optional. | **Done**: client never required it; mock `/help` text updated |
 
 ### Replies
 
