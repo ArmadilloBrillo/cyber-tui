@@ -1599,6 +1599,9 @@ func (a *App) handlePostDetail(msg tea.Msg) (*App, tea.Cmd, bool) {
 		switch {
 		case closed:
 			*a, notifyCmd = a.notify(notifyError, "attendance has closed")
+			if msg.postID != a.postDetail.PostID() {
+				return a, notifyCmd, true
+			}
 			return a, tea.Batch(notifyCmd, a.getAttendanceCmd(msg.postID)), true
 		case isAPIErr && apiErr.Status == 403:
 			*a, notifyCmd = a.notify(notifyError, "can't attend — the author has blocked you")

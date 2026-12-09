@@ -224,3 +224,24 @@ func TestPostDetail_AttendeeList(t *testing.T) {
 }
 
 func keyRune(r rune) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}} }
+
+func TestPostDetail_ApplyPostEdit_EventChangeRefetchesAttendance(t *testing.T) {
+	m := evDetail(t, time.UTC, "me")
+	m = m.MarkAttendanceRequested()
+	m = m.SetAttendance("p1", model.Attendance{PostID: "p1", AttendeesCount: 12, Open: true})
+
+	untouched := m.ApplyPostEdit("c", "t", "", nil, false, false, time.Now(), nil, false, nil, false)
+	if untouched.NeedsAttendance() {
+		t.Error("an edit that leaves the event alone should not refetch attendance")
+	}
+
+	ev := *m.post.Event
+	ev.StartAt = ev.StartAt.Add(time.Hour)
+	moved := m.ApplyPostEdit("c", "t", "", nil, false, false, time.Now(), nil, false, &ev, true)
+	if !moved.NeedsAttendance() {
+		t.Error("a rescheduled event should refetch attendance")
+	}
+	if strings.Contains(pdText(moved), "12 going") {
+		t.Error("pre-edit attendance still shown after the event changed")
+	}
+}

@@ -517,6 +517,9 @@ func (m PostDetailModel) ApplyPostEdit(content, title, contentWarning string, to
 	}
 	if eventTouched {
 		m.post.Event = event
+		// A reschedule can close or reopen attendance; refetch rather than
+		// keep showing the pre-edit status.
+		m = m.resetAttendance()
 	}
 	m.post.Topics = withEventsTopic(topics, m.post.Event)
 	if m.ready {
