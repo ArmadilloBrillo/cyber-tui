@@ -195,6 +195,11 @@ type App struct {
 	songPromptOpen bool
 	songPrompt     screens.SongPromptModel
 
+	// eventPrompt state: open with ctrl+e from any post compose panel (feed
+	// new post, post detail edit, guild new thread). See handleEventPromptKey.
+	eventPromptOpen bool
+	eventPrompt     screens.EventPromptModel
+
 	// keywordEditor state — open with Enter on Settings' "alert keywords"
 	// row (screens.OpenKeywordEditorMsg), closed by Esc (discard) or ctrl+s
 	// (commit + save, see handleKeywordEditorKey).
@@ -697,6 +702,7 @@ func NewApp(client api.Client) App {
 		iconPicker:         screens.NewIconPickerModel(),
 		attachURLPrompt:    screens.NewPathPromptModel(),
 		songPrompt:         screens.NewSongPromptModel(),
+		eventPrompt:        screens.NewEventPromptModel(),
 		keywordEditor:      screens.NewKeywordEditorModel(),
 		bookmarkedPostIDs:  make(map[string]struct{}),
 		bookmarkedReplyIDs: make(map[string]struct{}),
@@ -1161,6 +1167,10 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 		model, cmd := a.handleSongPromptKey(m)
 		return ptrTo(model.(App)), cmd, true
 	}
+	if a.eventPromptOpen {
+		model, cmd := a.handleEventPromptKey(m)
+		return ptrTo(model.(App)), cmd, true
+	}
 	if a.keywordEditorOpen {
 		model, cmd := a.handleKeywordEditorKey(m)
 		return ptrTo(model.(App)), cmd, true
@@ -1202,7 +1212,7 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 				(a.active == screenCMail && a.cmail.ComposeEmpty()))
 		switch {
 		case m.String() == "ctrl+o", m.String() == "ctrl+q", m.String() == "ctrl+t",
-			m.String() == "ctrl+]", m.String() == "ctrl+g", m.String() == "ctrl+j", m.String() == "ctrl+left", m.String() == "ctrl+right", bareArrowEscapesEmptyCompose:
+			m.String() == "ctrl+]", m.String() == "ctrl+g", m.String() == "ctrl+j", m.String() == "ctrl+e", m.String() == "ctrl+left", m.String() == "ctrl+right", bareArrowEscapesEmptyCompose:
 			// fall through to the global switch below
 		default:
 			return a, nil, false // fall through to delegateUpdate
@@ -1289,6 +1299,18 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 			a.songPromptOpen = true
 			var cmd tea.Cmd
 			a.songPrompt, cmd = a.songPrompt.Open()
+			return a, cmd, true
+		}
+	case "ctrl+e":
+		if a.eventTargetActive() && a.activeScreenHasFocusedInput() {
+			pending, original := a.composeEvent()
+			var origStart time.Time
+			if original != nil {
+				origStart = original.StartAt
+			}
+			a.eventPromptOpen = true
+			var cmd tea.Cmd
+			a.eventPrompt, cmd = a.eventPrompt.Open(pending, origStart, a.loc)
 			return a, cmd, true
 		}
 	case "v":
@@ -1458,7 +1480,7 @@ func (a *App) handlePostDetail(msg tea.Msg) (*App, tea.Cmd, bool) {
 		}
 		return a, nil, true
 	case screens.SubmitNewPostMsg:
-		return a, a.createPostCmd(msg.Content, msg.Title, msg.Slug, msg.ContentWarning, msg.Topics, msg.IsPublic, msg.IsNSFW, msg.RepliesDisabled, msg.AudioAttachment), true
+		return a, a.createPostCmd(msg.Content, msg.Title, msg.Slug, msg.ContentWarning, msg.Topics, msg.IsPublic, msg.IsNSFW, msg.RepliesDisabled, msg.AudioAttachment, msg.Event), true
 	case postCreatedMsg:
 		a.feed = a.feed.CloseComposeAfterSuccess()
 		return a, a.loadFeedCmd(), true
@@ -1481,15 +1503,15 @@ func (a *App) handlePostDetail(msg tea.Msg) (*App, tea.Cmd, bool) {
 		*a, notifyCmd = a.notify(notifyInfo, "saved to your Journal")
 		return a, notifyCmd, true
 	case screens.SubmitPostEditMsg:
-		return a, a.editPostCmd(msg.PostID, msg.Content, msg.Title, msg.ContentWarning, msg.Topics, msg.IsPublic, msg.IsNSFW, msg.AttachmentTouched, msg.AudioAttachment, msg.OtherAttachments), true
+		return a, a.editPostCmd(msg.PostID, msg.Content, msg.Title, msg.ContentWarning, msg.Topics, msg.IsPublic, msg.IsNSFW, msg.AttachmentTouched, msg.AudioAttachment, msg.OtherAttachments, msg.Event, msg.EventTouched), true
 	case postEditedMsg:
 		// Both Feed and PostDetail may hold their own local copy of this post;
 		// PostDetail's ApplyPostEdit has no postID param, so guard it here —
 		// otherwise editing from Feed while PostDetail has an unrelated post
 		// open would overwrite that unrelated post's content.
-		a.feed = a.feed.ApplyPostEdit(msg.postID, msg.content, msg.title, msg.contentWarning, msg.topics, msg.isPublic, msg.isNSFW, msg.editedAt, msg.attachments, msg.attachmentsTouched)
+		a.feed = a.feed.ApplyPostEdit(msg.postID, msg.content, msg.title, msg.contentWarning, msg.topics, msg.isPublic, msg.isNSFW, msg.editedAt, msg.attachments, msg.attachmentsTouched, msg.event, msg.eventTouched)
 		if a.postDetail.PostID() == msg.postID {
-			a.postDetail = a.postDetail.ApplyPostEdit(msg.content, msg.title, msg.contentWarning, msg.topics, msg.isPublic, msg.isNSFW, msg.editedAt, msg.attachments, msg.attachmentsTouched)
+			a.postDetail = a.postDetail.ApplyPostEdit(msg.content, msg.title, msg.contentWarning, msg.topics, msg.isPublic, msg.isNSFW, msg.editedAt, msg.attachments, msg.attachmentsTouched, msg.event, msg.eventTouched)
 		}
 		return a, nil, true
 	case screens.SubmitReplyMsg:
@@ -2538,7 +2560,7 @@ func (a *App) handleGuilds(msg tea.Msg) (*App, tea.Cmd, bool) {
 		return a, a.loadRepliesCmd(msg.Post.ID), true
 
 	case screens.SubmitGuildPostMsg:
-		return a, a.createGuildPostCmd(msg.Slug, msg.Content, msg.Title, msg.PostSlug, msg.Topics), true
+		return a, a.createGuildPostCmd(msg.Slug, msg.Content, msg.Title, msg.PostSlug, msg.Topics, msg.Event), true
 
 	case guildPostCreatedMsg:
 		return a, a.loadGuildPostsCmd(msg.slug), true
@@ -4508,6 +4530,66 @@ func (a App) handleSongPromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return a, cmd
 }
 
+// eventTargetActive reports whether a post compose panel that takes an
+// event is open on the active screen.
+func (a App) eventTargetActive() bool {
+	return (a.active == screenFeed && a.feed.PanelActive()) ||
+		(a.active == screenPostDetail && a.postDetail.EditPanelActive()) ||
+		(a.active == screenGuilds && a.guilds.ComposeActive())
+}
+
+// composeEvent returns the active compose panel's pending event and, for an
+// edit, the post's saved event.
+func (a App) composeEvent() (pending, original *model.Event) {
+	switch a.active {
+	case screenFeed:
+		return a.feed.PanelEvent()
+	case screenPostDetail:
+		return a.postDetail.EditPanelEvent()
+	}
+	return a.guilds.PanelEvent(), nil
+}
+
+func (a App) setComposeEvent(e *model.Event) App {
+	switch a.active {
+	case screenFeed:
+		a.feed = a.feed.SetPanelEvent(e)
+	case screenPostDetail:
+		a.postDetail = a.postDetail.SetEditPanelEvent(e)
+	case screenGuilds:
+		a.guilds = a.guilds.SetPanelEvent(e)
+	}
+	return a
+}
+
+// handleEventPromptKey processes input while the ctrl+e event modal is
+// open: esc cancels, ctrl+s attaches a valid event (an invalid one stays
+// open with the error already shown in the preview line), ctrl+x removes
+// the event. Everything else goes to EventPromptModel.Update.
+func (a App) handleEventPromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		a.eventPromptOpen = false
+		return a, nil
+	case "ctrl+s":
+		ev, err := a.eventPrompt.Build()
+		if err != nil {
+			return a, nil
+		}
+		a.eventPromptOpen = false
+		return a.setComposeEvent(&ev), nil
+	case "ctrl+x":
+		if pending, original := a.composeEvent(); pending == nil && original == nil {
+			return a, nil
+		}
+		a.eventPromptOpen = false
+		return a.setComposeEvent(nil), nil
+	}
+	var cmd tea.Cmd
+	a.eventPrompt, cmd = a.eventPrompt.Update(msg)
+	return a, cmd
+}
+
 // handleKeywordEditorKey processes input while the keyword-alerts popup is
 // open (Settings' "alert keywords" row, screens.OpenKeywordEditorMsg).
 // esc/ctrl+s are handled here; everything else forwards to the model.
@@ -4853,6 +4935,8 @@ type postEditedMsg struct {
 	// either, so the stale local copy is already correct.
 	attachments        []model.Attachment
 	attachmentsTouched bool
+	event              *model.Event
+	eventTouched       bool
 }
 
 type replyEditedMsg struct {
@@ -5529,9 +5613,9 @@ func (a *App) createReplyCmd(postID, content, parentReplyID string, audioAttachm
 // createPostCmd sends a post with its audio attachment, if any (native
 // image/gif post attachments were removed — API v0.8.7 rejects type:"image"
 // in a post's attachments array).
-func (a *App) createPostCmd(content, title, slug, contentWarning string, topics []string, isPublic, isNSFW, repliesDisabled bool, audioAttachment *model.Attachment) tea.Cmd {
+func (a *App) createPostCmd(content, title, slug, contentWarning string, topics []string, isPublic, isNSFW, repliesDisabled bool, audioAttachment *model.Attachment, event *model.Event) tea.Cmd {
 	return func() tea.Msg {
-		post, err := a.client.CreatePost(content, title, slug, topics, isPublic, isNSFW, repliesDisabled, contentWarning, audioAttachment, nil)
+		post, err := a.client.CreatePost(content, title, slug, topics, isPublic, isNSFW, repliesDisabled, contentWarning, audioAttachment, event)
 		if err != nil {
 			if errors.Is(err, api.ErrUnauthorized) {
 				return actionErrMsg{err} // let handleUnauthorized redirect to login
@@ -6346,9 +6430,9 @@ func (a *App) loadGuildPostsPageCmd(slug, cursor string) tea.Cmd {
 	}
 }
 
-func (a *App) createGuildPostCmd(slug, content, title, postSlug string, topics []string) tea.Cmd {
+func (a *App) createGuildPostCmd(slug, content, title, postSlug string, topics []string, event *model.Event) tea.Cmd {
 	return func() tea.Msg {
-		_, err := a.client.CreateGuildPost(slug, content, title, postSlug, topics, nil)
+		_, err := a.client.CreateGuildPost(slug, content, title, postSlug, topics, event)
 		if err != nil {
 			return actionErrMsg{err}
 		}
@@ -6488,7 +6572,7 @@ func (a *App) deletePostCmd(postID string, fromFeed bool) tea.Cmd {
 // panel found on the post but doesn't manage (e.g. an audio one) — when
 // attachmentTouched, they're resent alongside the resolved attachmentURL
 // since EditPost replaces the whole attachments array wholesale.
-func (a *App) editPostCmd(postID, content, title, contentWarning string, topics []string, isPublic, isNSFW bool, attachmentTouched bool, audioAttachment *model.Attachment, otherAttachments []model.Attachment) tea.Cmd {
+func (a *App) editPostCmd(postID, content, title, contentWarning string, topics []string, isPublic, isNSFW bool, attachmentTouched bool, audioAttachment *model.Attachment, otherAttachments []model.Attachment, event *model.Event, eventTouched bool) tea.Cmd {
 	return func() tea.Msg {
 		var attachments []model.Attachment
 		if attachmentTouched {
@@ -6497,13 +6581,14 @@ func (a *App) editPostCmd(postID, content, title, contentWarning string, topics 
 				attachments = append(attachments, *audioAttachment)
 			}
 		}
-		if err := a.client.EditPost(postID, content, title, topics, isPublic, isNSFW, contentWarning, attachments, attachmentTouched, nil, false); err != nil {
+		if err := a.client.EditPost(postID, content, title, topics, isPublic, isNSFW, contentWarning, attachments, attachmentTouched, event, eventTouched); err != nil {
 			return editErrorMsg(err)
 		}
 		return postEditedMsg{
 			postID: postID, content: content, title: title, contentWarning: contentWarning, topics: topics,
 			isPublic: isPublic, isNSFW: isNSFW, editedAt: time.Now(),
 			attachments: attachments, attachmentsTouched: attachmentTouched,
+			event: event, eventTouched: eventTouched,
 		}
 	}
 }

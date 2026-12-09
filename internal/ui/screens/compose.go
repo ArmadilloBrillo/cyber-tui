@@ -2,9 +2,11 @@ package screens
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/cursor"
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -352,6 +354,13 @@ type PostComposePanel struct {
 	// the API replaces the whole array wholesale.
 	otherAttachments []model.Attachment
 
+	// pendingEvent is the event set via the ctrl+e modal. originalEvent is
+	// the post's event as loaded by OpenForEdit. eventTouched tells an edit
+	// submit whether to send the event field at all, like attachmentTouched.
+	pendingEvent  *model.Event
+	originalEvent *model.Event
+	eventTouched  bool
+
 	// submitting is true from the moment a submit (Ctrl+S publish or Ctrl+D
 	// save-as-note) is dispatched until the App reports success or failure.
 	// The panel stays open and populated the whole time so a failed publish
@@ -382,6 +391,8 @@ func NewPostComposePanel(width int) PostComposePanel {
 	ta.CharLimit = 32768
 	ta.ShowLineNumbers = false
 	ta.Placeholder = "what's on your mind…"
+	// ctrl+e opens the event modal instead.
+	ta.KeyMap.LineEnd = key.NewBinding(key.WithKeys("end"), key.WithHelp("end", "line end"))
 
 	top := textinput.New()
 	top.Placeholder = "go, my topic, …  max 3"
@@ -420,6 +431,7 @@ func (m PostComposePanel) Open(defaultPublic bool) (PostComposePanel, tea.Cmd) {
 	m.attachmentTouched = false
 	m.pendingAudio = nil
 	m.otherAttachments = nil
+	m.pendingEvent, m.originalEvent, m.eventTouched = nil, nil, false
 	m.textarea.Blur()
 	m.slugInput.Blur()
 	m.cwInput.Blur()
@@ -445,8 +457,10 @@ func (m PostComposePanel) OpenForEdit(post model.Post) (PostComposePanel, tea.Cm
 	m.slugInput.SetValue("")
 	m.slugError = ""
 	m.cwInput.SetValue(post.ContentWarning)
-	m.topicsInput.SetValue(strings.Join(post.Topics, ", "))
+	// The server manages the events topic; never show or resend it.
+	m.topicsInput.SetValue(strings.Join(slices.DeleteFunc(slices.Clone(post.Topics), func(t string) bool { return t == "events" }), ", "))
 	m.textarea.SetValue(post.Content)
+	m.pendingEvent, m.originalEvent, m.eventTouched = post.Event, post.Event, false
 	m.attachmentTouched = false
 	m.pendingAudio = nil
 	m.otherAttachments = nil
@@ -492,6 +506,7 @@ func (m PostComposePanel) Close() PostComposePanel {
 	m.attachmentTouched = false
 	m.pendingAudio = nil
 	m.otherAttachments = nil
+	m.pendingEvent, m.originalEvent, m.eventTouched = nil, nil, false
 	return m
 }
 
@@ -517,6 +532,24 @@ func (m PostComposePanel) SetPendingAudio(a *model.Attachment) PostComposePanel 
 }
 
 func (m PostComposePanel) PendingAudio() *model.Attachment { return m.pendingAudio }
+
+// SetPendingEvent sets (or, given nil, removes) the event built by the
+// ctrl+e modal. Removing an event the post never had leaves the edit
+// untouched so it does not send "event": null for nothing.
+func (m PostComposePanel) SetPendingEvent(e *model.Event) PostComposePanel {
+	m.pendingEvent = e
+	m.eventTouched = e != nil || m.originalEvent != nil
+	return m
+}
+
+// PendingEvent returns the event to submit; nil means none.
+func (m PostComposePanel) PendingEvent() *model.Event { return m.pendingEvent }
+
+// OriginalEvent returns the post's event as loaded by OpenForEdit.
+func (m PostComposePanel) OriginalEvent() *model.Event { return m.originalEvent }
+
+// EventTouched reports whether an edit submit should send the event field.
+func (m PostComposePanel) EventTouched() bool { return m.eventTouched }
 
 // OtherAttachments returns every attachment OpenForEdit found on the post
 // besides the one tracked by PendingAudio — see the struct's otherAttachments
@@ -564,6 +597,9 @@ func (m PostComposePanel) PanelHeight() int {
 		h = m.bodyLines + 7
 	}
 	if m.pendingAudio != nil {
+		h++
+	}
+	if m.pendingEvent != nil {
 		h++
 	}
 	return h
@@ -936,6 +972,13 @@ func (m PostComposePanel) View() string {
 			label = ansiTruncate(label, remaining)
 		}
 		rows = append(rows, theme.Subtle.Render("song   ")+theme.Base.Render(label))
+	}
+	if m.pendingEvent != nil {
+		label := m.pendingEvent.Title + " · " + FormatEventTimeShort(m.pendingEvent.StartAt, m.pendingEvent.UTCOffsetMinutes)
+		if remaining := innerW - 7; remaining > 1 {
+			label = ansiTruncate(label, remaining)
+		}
+		rows = append(rows, theme.Subtle.Render("event  ")+theme.Base.Render(label))
 	}
 	inner := lipgloss.JoinVertical(lipgloss.Left, rows...)
 	boxStyle := theme.ActiveBorder

@@ -37,6 +37,7 @@ type SubmitGuildPostMsg struct {
 	Content  string
 	Title    string
 	Topics   []string
+	Event    *model.Event // nil = no event
 }
 
 // LoadGuildMembersMsg is emitted when the user requests the member list for a guild.
@@ -160,6 +161,16 @@ func (m GuildsModel) visiblePosts() []model.Post {
 
 // ComposeActive reports whether the new-thread compose panel is open.
 func (m GuildsModel) ComposeActive() bool { return m.panel.IsActive() }
+
+// PanelEvent returns the new-thread panel's pending event.
+func (m GuildsModel) PanelEvent() *model.Event { return m.panel.PendingEvent() }
+
+// SetPanelEvent sets or (nil) removes the new-thread panel's pending event.
+func (m GuildsModel) SetPanelEvent(e *model.Event) GuildsModel {
+	m.panel = m.panel.SetPendingEvent(e)
+	m.viewport.Height = m.viewportHeight()
+	return m
+}
 
 // AcceptsInsertedText reports whether an InsertIconMsg would land anywhere,
 // so App only opens prompts like ctrl+g's where the result is used.
@@ -491,12 +502,13 @@ func (m GuildsModel) Update(msg tea.Msg) (GuildsModel, tea.Cmd) {
 		title := m.panel.TitleValue()
 		postSlug := m.panel.SlugValue()
 		topics := ParseTopics(m.panel.TopicsRaw())
+		event := m.panel.PendingEvent()
 		content := msg.Content
 		slug := m.activeGuild
 		m.panel = m.panel.Close()
 		m = m.refreshContent()
 		return m, func() tea.Msg {
-			return SubmitGuildPostMsg{Slug: slug, PostSlug: postSlug, Content: content, Title: title, Topics: topics}
+			return SubmitGuildPostMsg{Slug: slug, PostSlug: postSlug, Content: content, Title: title, Topics: topics, Event: event}
 		}
 
 	case ComposeCancelMsg:
