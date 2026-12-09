@@ -1,4 +1,4 @@
-# ᑕ¥βєяรקค¢є API v0.9.4
+# ᑕ¥βєяรקค¢є API v0.9.5
 
 ## Access
 
@@ -183,14 +183,22 @@ POST /v1/posts
   "isPublic": false,
   "isNSFW": false,
   "contentWarning": "Optional short warning",
-  "repliesDisabled": false
+  "repliesDisabled": false,
+  "event": {
+    "title": "Listening party",
+    "location": "cIRC #music",
+    "link": "https://example.com/party",
+    "startAt": "2026-12-24T19:00:00Z",
+    "endAt": "2026-12-24T22:00:00Z",
+    "utcOffsetMinutes": 60
+  }
 }
 ```
 
 - `content` -- required, max 32,768 characters
 - `title` -- optional, free-form, max 100 characters
 - `slug` -- optional, lowercase `[a-z0-9-]`, max 60 characters, unique per author. If omitted, one is generated server-side from the title, content, or attachments. If the slug is already taken by another of your posts, `-2`, `-3`, … is appended automatically. Reserved slugs (`blog`, `jukebox`, `public`, `replies`, `index`, `edit`, `new`, `admin`, anything starting with `_`) are rejected.
-- `topics` -- optional, max 3, must be lowercase
+- `topics` -- optional, max 3, must be lowercase. `events` is managed by the server (see `event`): it is removed from what you send and added when the entry has an event.
 - `isPublic` -- optional, makes entry visible without login
 - `isNSFW` -- optional, NSFW flag
 - `contentWarning` -- optional, max 60 characters. A short phrase readers see before the entry. Clients show `CW: <contentWarning>` and reveal the title, body and attachments only on request.
@@ -199,6 +207,7 @@ POST /v1/posts
   `{ "type": "audio", "src": "<YouTube URL>", "origin": "youtube", "artist": "...", "title": "...", "genre": "..." }`.
   `artist` (max 100), `title` (max 150) and `genre` (max 50, lowercase) are all required.
   Entries posted on the website can also carry `"origin": "latex"`, with a direct MP3 `src` and a `cover` image URL. The API accepts YouTube only.
+- `event` -- optional. See [Events](#events).
 
 **Images are posted on the website.** They travel as inline markdown in `content` --
 `![alt](https://bunker.cyberspace.online/...)` -- and the URL has to be one the site is
@@ -237,6 +246,7 @@ Every field is optional; only what you send changes. Send at least one, or you g
 - `isNSFW` -- boolean
 - `contentWarning` -- max 60 characters. Send `""` or `null` to remove it.
 - `attachments` -- replaces the existing attachments. Audio only, same shape as [Create Entry](#create-entry). Send `[]` to remove them.
+- `event` -- replaces the event. Send `null` to remove it. A start time in the past is accepted only if it is the entry's current one. Attendees are notified when the start time moves or the event is removed.
 
 The `slug` is fixed once an entry is published, so share links keep working; sending one returns `400`. `repliesDisabled` is fixed too; sending it returns `400`. `createdAt` never changes, and an edit sends no notifications -- the people who were notified when you published aren't notified again.
 
@@ -348,6 +358,100 @@ POST /v1/replies/:id/flag
 ```
 
 Same as [Flag an Entry](#flag-an-entry). Returns `{ "data": { "replyId": "...", "flagId": "...", "flagged": true } }` (`201`), or `200` with `alreadyFlagged: true` if you've already reported it.
+
+---
+
+## Events
+
+An entry or guild thread can carry one event. Entries return it as `event`:
+
+```json
+{
+  "event": {
+    "title": "Listening party",
+    "location": "cIRC #music",
+    "link": "https://example.com/party",
+    "startAt": "2026-12-24T19:00:00.000Z",
+    "endAt": "2026-12-24T22:00:00.000Z",
+    "utcOffsetMinutes": 60
+  }
+}
+```
+
+- `title` -- required, 1-100 characters
+- `location` -- optional, free text, max 100 characters
+- `link` -- optional, `https://` URL, max 500 characters
+- `startAt` -- required, ISO 8601 time with a zone (`Z` or `+01:00`). Must be in the future when you create the event.
+- `endAt` -- optional, ISO 8601 time with a zone, after `startAt`
+- `utcOffsetMinutes` -- required, integer from `-720` to `840`, east positive. The author's offset: show the time at this offset as the author wrote it, and in the reader's own zone as well. A fixed offset, so daylight saving time does not apply.
+
+An entry with an event carries the topic `events`; one without an event never does.
+
+### Attendance Status
+
+```
+GET /v1/posts/:id/attend
+```
+
+```json
+{ "data": { "postId": "abc123", "attending": true, "attendeesCount": 12, "open": true } }
+```
+
+`open` is whether you can still attend: until `endAt`, or until `startAt` when the event has no end. It is `false` on an entry without an event.
+
+Rate limit: 30/min.
+
+### Attend
+
+```
+POST /v1/posts/:id/attend
+```
+
+Returns the attendance status: `201` when you were added, `200` when you were already attending. The author receives an `event_attending` notification the first time you attend.
+
+Errors: `400` if the entry has no event, `409` if attendance has closed, `403` if the author has blocked you, `404` if the entry does not exist or was deleted.
+
+Rate limit: 10/min, 100/day.
+
+### Stop Attending
+
+```
+DELETE /v1/posts/:id/attend
+```
+
+Always allowed, also after the event has closed. Returns the attendance status with `attending: false`.
+
+Rate limit: 10/min, 100/day.
+
+### List Attendees
+
+```
+GET /v1/posts/:id/attendees?limit=20&cursor=<userId>
+```
+
+Earliest first:
+
+```json
+{
+  "data": [
+    { "userId": "uid", "username": "someone", "createdAt": "2026-12-05T12:00:00.000Z" }
+  ],
+  "cursor": "uid"
+}
+```
+
+Rate limit: 30/min.
+
+### Event notifications
+
+| Type | To | When |
+| --- | --- | --- |
+| `event_attending` | author | someone attends for the first time |
+| `event_starting` | attendees | the start time passes (up to about a minute late) |
+| `event_rescheduled` | attendees | the start time moves to a later or earlier future time |
+| `event_cancelled` | attendees | the event is removed, or its entry deleted, before it closes |
+
+`metadata` carries `eventTitle` and `eventStartAt` (epoch milliseconds), plus `postSlug` and `authorUsername` for the deep link. Each type can be switched off under `notifications` in `PATCH /v1/settings`.
 
 ---
 
@@ -734,6 +838,7 @@ Guild forums are open: any authenticated user can start a thread (membership is 
 - `title` -- optional, max 100 characters
 - `slug` -- optional; same rules and auto-generation as `POST /v1/posts`
 - `topics` -- optional, max 3, lowercase
+- `event` -- optional. See [Events](#events).
 
 Returns `{ "data": { "postId": "...", "slug": "...", "title": "..." } }` (201).
 
@@ -802,7 +907,7 @@ Query params:
 - `read` -- `true` or `false` to filter by read status. Omit for all.
 - `type` -- comma-separated list of notification types (1-30 distinct values; repeats are ignored). Omit for all -- there are more types than the filter takes, so omitting is the only way to get every type.
 
-Notification types: `bookmark`, `reply`, `thread_reply`, `new_follower`, `unfollowed`, `new_post_following`, `new_post_friend`, `poke`, `chat_mention`, `post_mention`, `reply_mention`, `graffiti_mention`, `dm_message`, `guild_new_thread`, `guild_chat_message`, `supporter_granted`, `supporter_removed`, `hacker_granted`, `hacker_removed`, `moderator_granted`, `moderator_removed`, `moderator_permissions_changed`, `api_access_granted`, `api_access_removed`, `edit_access_granted`, `edit_access_removed`, `image_permission_granted`, `image_permission_removed`, `attachment_permission_granted`, `attachment_permission_removed`, `system_ban`, `system_ban_lifted`, `post_cooldown`, `rate_limit_warning`, `gift_received`, `gift_sent`.
+Notification types: `bookmark`, `reply`, `thread_reply`, `new_follower`, `unfollowed`, `new_post_following`, `new_post_friend`, `poke`, `chat_mention`, `post_mention`, `reply_mention`, `graffiti_mention`, `dm_message`, `guild_new_thread`, `guild_chat_message`, `supporter_granted`, `supporter_removed`, `hacker_granted`, `hacker_removed`, `moderator_granted`, `moderator_removed`, `moderator_permissions_changed`, `api_access_granted`, `api_access_removed`, `edit_access_granted`, `edit_access_removed`, `image_permission_granted`, `image_permission_removed`, `attachment_permission_granted`, `attachment_permission_removed`, `system_ban`, `system_ban_lifted`, `post_cooldown`, `rate_limit_warning`, `gift_received`, `gift_sent`, `event_starting`, `event_attending`, `event_rescheduled`, `event_cancelled`.
 
 This list excludes notifications you've muted, blocked, or switched off under `notifications` in `GET /v1/settings` — the same set the website shows you. A page can come back shorter than `limit` for that reason; keep paginating while `cursor` is non-null rather than stopping on a short page.
 
@@ -1080,7 +1185,7 @@ Sends into an existing conversation (start one first via `POST /v1/cmail`). `sen
 
 `content` may contain line breaks (`\n`), up to 10 lines and 2048 characters. Runs of blank lines collapse to one, and lines past the tenth join it with spaces. Clients should render line breaks.
 
-Supports [commands](#commands) — a message whose `content` begins with `/` (e.g. `/me`, `/slap`, `/dice`, `/coin`, `/spin`, `/8ball`, `/fortune`, `/tarot`, `/gif`, `/song`, or a text style) is expanded server-side. `/art` and the `/mute` family are cIRC-only and return `400` here.
+Supports [commands](#commands) — a message whose `content` begins with `/` (e.g. `/me`, `/slap`, `/dice`, `/coin`, `/spin`, `/8ball`, `/fortune`, `/tarot`, `/gif`, `/song`, `/art`, or a text style) is expanded server-side. The `/mute` family and `/localtime` are cIRC-only and return `400` here.
 
 ### Mark as Read
 
@@ -1471,12 +1576,12 @@ Both cIRC and C-Mail sends understand IRC-style slash commands. When a message's
 | `/dice <notation>` | Roll dice: `/dice`, `/dice:SIDES`, `/dice:COUNT:SIDES`, or full notation (`4d6kh3`, `2d6+3`, `adv`, `d%`, `6x4d6kh3`) |
 | `/coin` | Flip a coin: heads or tails |
 | `/spin` | Spin the bottle. In cIRC it points at someone in the room who is awake (not idle for 10 minutes); alone, at you or at nobody. In C-Mail, at either of you |
-| `/8ball <question>` | Ask the magic 8-ball |
+| `/8ball [question]` | Ask the magic 8-ball, optionally with a question |
 | `/fortune` | A random fortune cookie |
 | `/tarot [question]` | Pull a tarot card, optionally asking it a question. Posts `pulled The Fool: <fortune>` |
 | `/gif <https url>` | Post an animated GIF by link |
 | `/song <youtube url> \| <artist> \| <title> [\| <genre>]` | Attach a track to play in the jukebox. Requires supporter status |
-| `/art <ascii art>` | Post ASCII art. cIRC only; max 80 columns × 25 lines |
+| `/art <ascii art>` | Post ASCII art. Max 80 columns × 25 lines |
 | `/blink` `/l33t` `/comic` `/cursive` `/times` `/rainbow` `/flip` `/quiet` `/slow` `/glitch` `/spoiler` `/wave` `<message>` | Post the message with a text style |
 | `/mute <username>` `/unmute <username>` `/muted` `/unmuteall` | Manage who you've muted in this room. cIRC only; posts nothing |
 | `/localtime HH:MM` | Posts "It's HH:MM o'clock where @you is". Pass your local time, 24h; the server can't see your clock. cIRC only |
