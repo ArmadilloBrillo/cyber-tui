@@ -331,6 +331,9 @@ func (l TabsLayout) screenHints(a *App) []hint {
 			if a.feed.ComposePanelActive() && !a.feed.ComposeEditing() {
 				h = append(h, hint{"Ctrl+d", "to journal"})
 			}
+			if a.eventTargetActive() {
+				h = append(h, hint{"Ctrl+e", "event"})
+			}
 			return append(h, hint{"Esc", "cancel"})
 		}
 		hints := []hint{{"↑↓", "navigate"}, {"enter", "open"}}
@@ -344,6 +347,9 @@ func (l TabsLayout) screenHints(a *App) []hint {
 		return append(hints, more)
 	case screenPostDetail:
 		if a.postDetail.ComposeActive() {
+			if a.eventTargetActive() {
+				return []hint{{"Ctrl+s", "send"}, {"Ctrl+e", "event"}, {"Esc", "cancel"}}
+			}
 			return []hint{{"Ctrl+s", "send"}, {"Esc", "cancel"}}
 		}
 		hints := []hint{{"↑↓", "navigate"}}
@@ -380,7 +386,7 @@ func (l TabsLayout) screenHints(a *App) []hint {
 		return []hint{{"↑↓", "navigate"}, {"enter", "open"}, {"d", "delete"}, more}
 	case screenGuilds:
 		if a.guilds.ComposeActive() {
-			return []hint{{"tab", "cycle"}, {"Ctrl+s", "send"}, {"Esc", "cancel"}}
+			return []hint{{"tab", "cycle"}, {"Ctrl+s", "send"}, {"Ctrl+e", "event"}, {"Esc", "cancel"}}
 		}
 		if a.guilds.IsBrowsingMembers() {
 			return []hint{{"↑↓", "navigate"}, {"enter", "view profile"}, {"esc", "back"}, more}
@@ -520,7 +526,11 @@ func (l TabsLayout) renderHelpModal(a App) string {
 			if a.feed.ComposeEditing() {
 				toggles = "tick public / nsfw / bork"
 			}
-			localSection = section("feed (compose)", row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break"), row("tab, space", toggles), row("ctrl+e", "event"))
+			rows := []string{row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break"), row("tab, space", toggles)}
+			if a.eventTargetActive() {
+				rows = append(rows, row("ctrl+e", "event"))
+			}
+			localSection = section("feed (compose)", rows...)
 		} else {
 			localSection = section("feed",
 				row("p", "view profile"),
@@ -532,7 +542,7 @@ func (l TabsLayout) renderHelpModal(a App) string {
 	case screenPostDetail:
 		if a.postDetail.ComposeActive() {
 			rows := []string{row("Enter", "paragraph"), row(screens.HardBreakLabel(a.hardBreakKey), "line break")}
-			if a.postDetail.EditPanelActive() {
+			if a.eventTargetActive() {
 				rows = append(rows, row("ctrl+e", "event"))
 			}
 			localSection = section("post detail (compose)", rows...)
