@@ -176,6 +176,7 @@ type App struct {
 	urlPickerOpen   bool
 	urlPickerItems  []string
 	urlPickerCursor int
+	urlPickerCopy   bool // opened with 'O': enter copies instead of opening
 
 	// iconPicker state — open with ctrl+] from any of the 7 chat/compose
 	// text inputs.
@@ -1345,6 +1346,11 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 	case "o", "ctrl+o":
 		if a.active != screenLogin {
 			app, cmd := a.handleOpenURL(a.getFocusedURLs())
+			return &app, cmd, true
+		}
+	case "O":
+		if a.active != screenLogin {
+			app, cmd := a.handleCopyURL(a.getFocusedURLs())
 			return &app, cmd, true
 		}
 	case "/":
@@ -3398,6 +3404,32 @@ func (a App) handleOpenURL(urls []string) (App, tea.Cmd) {
 	return a, nil
 }
 
+// handleCopyURL is handleOpenURL's copy twin: one URL is copied straight
+// away, several open the picker in copy mode.
+func (a App) handleCopyURL(urls []string) (App, tea.Cmd) {
+	if len(urls) == 0 {
+		return a, nil
+	}
+	if len(urls) == 1 {
+		return a.copyURL(urls[0])
+	}
+	a.urlPickerOpen = true
+	a.urlPickerItems = urls
+	a.urlPickerCursor = 0
+	a.urlPickerCopy = true
+	return a, nil
+}
+
+// copyURL puts u on the clipboard. See the CopyLinkMsg handler for why SSH
+// sessions are refused.
+func (a App) copyURL(u string) (App, tea.Cmd) {
+	if a.ephemeral {
+		return a.notify(notifyInfo, "Copying links is disabled in SSH sessions")
+	}
+	termenv.Copy(u)
+	return a.notify(notifyInfo, "Copied link to clipboard")
+}
+
 // reservedTopLevelPaths are real, distinct top-level pages on
 // cyberspace.online (confirmed live) that must never be misread as a bare
 // `/{username}` profile path. None of them map to a TUI screen, so they fall
@@ -4488,8 +4520,16 @@ func (a App) handleURLPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.urlPickerCursor = (a.urlPickerCursor - 1 + n) % n
 	case "down", "j":
 		a.urlPickerCursor = (a.urlPickerCursor + 1) % n
+	case "y":
+		u := a.urlPickerItems[a.urlPickerCursor]
+		a.urlPickerOpen, a.urlPickerItems, a.urlPickerCopy = false, nil, false
+		return a.copyURL(u)
 	case "enter":
 		u := a.urlPickerItems[a.urlPickerCursor]
+		if a.urlPickerCopy {
+			a.urlPickerOpen, a.urlPickerItems, a.urlPickerCopy = false, nil, false
+			return a.copyURL(u)
+		}
 		if a.canRenderImageInline(u) {
 			var images []string
 			idx := 0
@@ -4513,8 +4553,7 @@ func (a App) handleURLPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.urlPickerItems = nil
 		return a.routeURL(u)
 	case "esc":
-		a.urlPickerOpen = false
-		a.urlPickerItems = nil
+		a.urlPickerOpen, a.urlPickerItems, a.urlPickerCopy = false, nil, false
 	}
 	return a, nil
 }
