@@ -73,7 +73,7 @@ func NewMockClient() *MockClient {
 			},
 		},
 		settings: model.Settings{
-			Notifications:     model.NotificationPrefs{Bookmark: true, Reply: true, Poke: true},
+			Notifications:     model.NotificationPrefs{Bookmark: true, Reply: true, Poke: true, EventStarting: true, EventAttending: true, EventRescheduled: true, EventCancelled: true},
 			ShowFollowerCount: true,
 			TimeDisplayFormat: "datetime",
 			ImagePixelSize:    "sharp",

@@ -3106,6 +3106,87 @@ func TestHTTPSettings_ColorNicknames_RoundTrips(t *testing.T) {
 	}
 }
 
+func TestHTTPSettings_Notifications_RoundTripsUnknownKeys(t *testing.T) {
+	var gotBody map[string]any
+	c := newClient(t, loginHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/settings" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method == "PATCH" {
+			json.NewDecoder(r.Body).Decode(&gotBody)
+			writeOK(t, w, map[string]any{})
+			return
+		}
+		writeOK(t, w, map[string]any{"notifications": map[string]any{
+			"bookmark":        true,
+			"reply":           true,
+			"poke":            false,
+			"thread_reply":    false,
+			"dm_message":      true,
+			"event_cancelled": false,
+			"future_thing":    "weird",
+		}})
+	})))
+	c.Login("u@example.com", "pass")
+
+	settings, err := c.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	if settings.Notifications.EventCancelled {
+		t.Error("EventCancelled should parse as false from the response")
+	}
+
+	settings.Notifications.Poke = true
+	if err := c.UpdateSettings(settings); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	got, ok := gotBody["notifications"].(map[string]any)
+	if !ok {
+		t.Fatalf("PATCH body notifications = %v, want object", gotBody["notifications"])
+	}
+	want := map[string]any{
+		"bookmark":          true,
+		"reply":             true,
+		"poke":              true,
+		"thread_reply":      false,
+		"dm_message":        true,
+		"event_starting":    true,
+		"event_attending":   true,
+		"event_rescheduled": true,
+		"event_cancelled":   false,
+		"future_thing":      "weird",
+	}
+	if len(got) != len(want) {
+		t.Errorf("PATCH notifications has %d keys, want %d: %v", len(got), len(want), got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("PATCH notifications[%q] = %v, want %v", k, got[k], v)
+		}
+	}
+}
+
+func TestHTTPGetSettings_EventNotificationsDefaultTrue(t *testing.T) {
+	c := newClient(t, loginHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeOK(t, w, map[string]any{"notifications": map[string]any{"bookmark": true}})
+	})))
+	c.Login("u@example.com", "pass")
+
+	settings, err := c.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	n := settings.Notifications
+	if !n.EventStarting || !n.EventAttending || !n.EventRescheduled || !n.EventCancelled {
+		t.Errorf("absent event keys should default to true, got %+v", n)
+	}
+	if len(settings.OtherNotifications) != 0 {
+		t.Errorf("OtherNotifications = %v, want empty", settings.OtherNotifications)
+	}
+}
+
 func TestHTTPUpdateSettings_SendsMutedTopics(t *testing.T) {
 	var gotBody map[string]any
 	c := newClient(t, loginHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -1376,3 +1376,36 @@ func TestLocalPrefs_Equal(t *testing.T) {
 		t.Error("different scalar fields should not compare equal")
 	}
 }
+
+func TestSettings_EventAlertRows_ToggleAndMarkDirty(t *testing.T) {
+	rows := []struct {
+		label string
+		get   func(model.NotificationPrefs) bool
+	}{
+		{"event starting", func(n model.NotificationPrefs) bool { return n.EventStarting }},
+		{"event moved", func(n model.NotificationPrefs) bool { return n.EventRescheduled }},
+		{"event cancelled", func(n model.NotificationPrefs) bool { return n.EventCancelled }},
+		{"new attendees", func(n model.NotificationPrefs) bool { return n.EventAttending }},
+	}
+	for _, r := range rows {
+		m := initSettings(defaultSettings())
+		m.cursor = itemIndex(t, m, r.label)
+		m, _ = m.Update(keyMsg("space"))
+		if !r.get(m.settings.Notifications) {
+			t.Errorf("%s: space should toggle the pref on", r.label)
+		}
+		if !m.IsDirty() {
+			t.Errorf("%s: toggling should mark settings dirty", r.label)
+		}
+	}
+}
+
+func TestSettings_OtherNotifications_DoNotAffectDirty(t *testing.T) {
+	s := defaultSettings()
+	s.OtherNotifications = map[string]any{"thread_reply": false}
+	m := initSettings(s)
+	m.settings.OtherNotifications = map[string]any{"thread_reply": false}
+	if m.IsDirty() {
+		t.Error("a distinct but equal OtherNotifications map should not mark dirty")
+	}
+}

@@ -489,28 +489,22 @@ type updateProfileRequest struct {
 	LocationLongitude *float64 `json:"locationLongitude,omitempty"`
 }
 
-type wireNotificationPrefs struct {
-	Bookmark bool `json:"bookmark"`
-	Reply    bool `json:"reply"`
-	Poke     bool `json:"poke"`
-}
-
 // wireSettings is used to decode GET /v1/settings responses — includes all fields.
 type wireSettings struct {
-	Notifications        wireNotificationPrefs `json:"notifications"`
-	FilterNSFW           bool                  `json:"filterNSFW"`
-	ShowFollowerCount    bool                  `json:"showFollowerCount"`
-	AutoWatchOnReply     bool                  `json:"autoWatchOnReply"`
-	ShowGuildPostsInFeed bool                  `json:"showGuildPostsInFeed"`
-	ColorNicknames       bool                  `json:"colorNicknames"`
-	IconTheme            string                `json:"iconTheme"`
-	FollowedTopics       []string              `json:"followedTopics"`
-	MutedTopics          []string              `json:"mutedTopics"`
-	ImagePixelSize       string                `json:"imagePixelSize"`
-	ImageColor           bool                  `json:"imageColor"`
-	TimeDisplayFormat    string                `json:"timeDisplayFormat"`
-	DefaultPublicPost    bool                  `json:"defaultPublicPost"`
-	MutedUsersByRoom     map[string][]string   `json:"mutedUsersByRoom"`
+	Notifications        map[string]any      `json:"notifications"`
+	FilterNSFW           bool                `json:"filterNSFW"`
+	ShowFollowerCount    bool                `json:"showFollowerCount"`
+	AutoWatchOnReply     bool                `json:"autoWatchOnReply"`
+	ShowGuildPostsInFeed bool                `json:"showGuildPostsInFeed"`
+	ColorNicknames       bool                `json:"colorNicknames"`
+	IconTheme            string              `json:"iconTheme"`
+	FollowedTopics       []string            `json:"followedTopics"`
+	MutedTopics          []string            `json:"mutedTopics"`
+	ImagePixelSize       string              `json:"imagePixelSize"`
+	ImageColor           bool                `json:"imageColor"`
+	TimeDisplayFormat    string              `json:"timeDisplayFormat"`
+	DefaultPublicPost    bool                `json:"defaultPublicPost"`
+	MutedUsersByRoom     map[string][]string `json:"mutedUsersByRoom"`
 }
 
 // wirePatchSettings is the PATCH /v1/settings payload — only the fields the
@@ -521,17 +515,17 @@ type wireSettings struct {
 // is the only writer, and it always sends the full current list (no omitempty,
 // so unmuting the last topic reaches the server as []).
 type wirePatchSettings struct {
-	Notifications        wireNotificationPrefs `json:"notifications"`
-	FilterNSFW           bool                  `json:"filterNSFW"`
-	ShowFollowerCount    bool                  `json:"showFollowerCount"`
-	AutoWatchOnReply     bool                  `json:"autoWatchOnReply"`
-	ShowGuildPostsInFeed bool                  `json:"showGuildPostsInFeed"`
-	ColorNicknames       bool                  `json:"colorNicknames"`
-	TimeDisplayFormat    string                `json:"timeDisplayFormat"`
-	DefaultPublicPost    bool                  `json:"defaultPublicPost"`
-	MutedTopics          []string              `json:"mutedTopics"`
-	ImagePixelSize       string                `json:"imagePixelSize,omitempty"`
-	ImageColor           bool                  `json:"imageColor"`
+	Notifications        map[string]any `json:"notifications"`
+	FilterNSFW           bool           `json:"filterNSFW"`
+	ShowFollowerCount    bool           `json:"showFollowerCount"`
+	AutoWatchOnReply     bool           `json:"autoWatchOnReply"`
+	ShowGuildPostsInFeed bool           `json:"showGuildPostsInFeed"`
+	ColorNicknames       bool           `json:"colorNicknames"`
+	TimeDisplayFormat    string         `json:"timeDisplayFormat"`
+	DefaultPublicPost    bool           `json:"defaultPublicPost"`
+	MutedTopics          []string       `json:"mutedTopics"`
+	ImagePixelSize       string         `json:"imagePixelSize,omitempty"`
+	ImageColor           bool           `json:"imageColor"`
 }
 
 // --- CIRC wire types ---
@@ -1157,14 +1151,35 @@ func wireNoteRevisionToModel(w wireNoteRevision) model.NoteRevision {
 	}
 }
 
+// notifPref removes key from n and returns its value, or def when the key is
+// absent or not a bool. Removing it leaves only unmodelled keys in n.
+func notifPref(n map[string]any, key string, def bool) bool {
+	v, ok := n[key].(bool)
+	delete(n, key)
+	if !ok {
+		return def
+	}
+	return v
+}
+
 func wireSettingsToModel(w wireSettings) model.Settings {
 	sanitize.Strings(&w)
+	n := w.Notifications
+	if n == nil {
+		n = map[string]any{}
+	}
+	// Event defaults mirror the website, which treats an absent key as on.
 	return model.Settings{
 		Notifications: model.NotificationPrefs{
-			Bookmark: w.Notifications.Bookmark,
-			Reply:    w.Notifications.Reply,
-			Poke:     w.Notifications.Poke,
+			Bookmark:         notifPref(n, "bookmark", false),
+			Reply:            notifPref(n, "reply", false),
+			Poke:             notifPref(n, "poke", false),
+			EventStarting:    notifPref(n, "event_starting", true),
+			EventAttending:   notifPref(n, "event_attending", true),
+			EventRescheduled: notifPref(n, "event_rescheduled", true),
+			EventCancelled:   notifPref(n, "event_cancelled", true),
 		},
+		OtherNotifications:   n,
 		FilterNSFW:           w.FilterNSFW,
 		ShowFollowerCount:    w.ShowFollowerCount,
 		AutoWatchOnReply:     w.AutoWatchOnReply,
@@ -1693,12 +1708,20 @@ func (c *HTTPClient) UpdateSettings(update model.Settings) error {
 	if mutedTopics == nil {
 		mutedTopics = []string{}
 	}
+	notifs := make(map[string]any, len(update.OtherNotifications)+7)
+	for k, v := range update.OtherNotifications {
+		notifs[k] = v
+	}
+	np := update.Notifications
+	notifs["bookmark"] = np.Bookmark
+	notifs["reply"] = np.Reply
+	notifs["poke"] = np.Poke
+	notifs["event_starting"] = np.EventStarting
+	notifs["event_attending"] = np.EventAttending
+	notifs["event_rescheduled"] = np.EventRescheduled
+	notifs["event_cancelled"] = np.EventCancelled
 	_, err := c.doJSON("PATCH", "/v1/settings", wirePatchSettings{
-		Notifications: wireNotificationPrefs{
-			Bookmark: update.Notifications.Bookmark,
-			Reply:    update.Notifications.Reply,
-			Poke:     update.Notifications.Poke,
-		},
+		Notifications:        notifs,
 		FilterNSFW:           update.FilterNSFW,
 		ShowFollowerCount:    update.ShowFollowerCount,
 		AutoWatchOnReply:     update.AutoWatchOnReply,
