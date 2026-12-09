@@ -1610,7 +1610,8 @@ func (a *App) handlePostDetail(msg tea.Msg) (*App, tea.Cmd, bool) {
 		err := msg.err
 		return a, func() tea.Msg { return actionErrMsg{err} }, true
 	case screens.FetchAttendeesMsg:
-		return a, a.getAttendeesCmd(msg.PostID), true
+		// The list is paged, so its length is not the count; refetch the status too.
+		return a, tea.Batch(a.getAttendeesCmd(msg.PostID), a.getAttendanceCmd(msg.PostID)), true
 	case attendeesLoadedMsg:
 		a.postDetail = a.postDetail.SetAttendees(msg.postID, msg.list, msg.err)
 		if msg.err != nil && msg.postID == a.postDetail.PostID() {

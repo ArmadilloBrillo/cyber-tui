@@ -256,3 +256,76 @@ func TestApplyPostEdit_MergesEvent(t *testing.T) {
 		t.Errorf("feed: Event = %v, Topics = %v; want new event and events topic", f.posts[0].Event, f.posts[0].Topics)
 	}
 }
+
+func TestEventPrompt_DigitMaskingEditsAtCursor(t *testing.T) {
+	m := newTestEventPrompt(t, nil, time.Time{}, time.UTC)
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = typeIntoEvent(m, "20261224")
+	date := func() (string, int) { return m.inputs[eventFieldDate].Value(), m.inputs[eventFieldDate].Position() }
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyHome})
+	for range 5 {
+		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	}
+	if _, pos := date(); pos != 5 {
+		t.Fatalf("cursor = %d, want 5 (before the month)", pos)
+	}
+	m = typeIntoEvent(m, "0")
+	if v, pos := date(); v != "2026-02-24" || pos != 6 {
+		t.Errorf("overwrite: date = %q pos %d, want 2026-02-24 pos 6", v, pos)
+	}
+	m = typeIntoEvent(m, "3")
+	if v, pos := date(); v != "2026-03-24" || pos != 8 {
+		t.Errorf("overwrite across separator: date = %q pos %d, want 2026-03-24 pos 8", v, pos)
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	if v, pos := date(); v != "2026-02-4" || pos != 6 {
+		t.Errorf("backspace in middle: date = %q pos %d, want 2026-02-4 pos 6", v, pos)
+	}
+}
+
+func TestEventPrompt_TypedSeparators(t *testing.T) {
+	m := newTestEventPrompt(t, nil, time.Time{}, time.UTC)
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	date := func() (string, int) { return m.inputs[eventFieldDate].Value(), m.inputs[eventFieldDate].Position() }
+
+	m = typeIntoEvent(m, "2026-")
+	if v, pos := date(); v != "2026-" || pos != 5 {
+		t.Errorf("typed separator: date = %q pos %d, want 2026- pos 5", v, pos)
+	}
+	m = typeIntoEvent(m, "-")
+	if v, _ := date(); v != "2026-" {
+		t.Errorf("second separator: date = %q, want 2026-", v)
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	if v, _ := date(); v != "2026" {
+		t.Errorf("backspace: date = %q, want 2026 (only the separator removed)", v)
+	}
+	m = typeIntoEvent(m, "-12-24")
+	if v, _ := date(); v != "2026-12-24" {
+		t.Errorf("typed with separators: date = %q, want 2026-12-24", v)
+	}
+	m = typeIntoEvent(m, "-")
+	if v, _ := date(); v != "2026-12-24" {
+		t.Errorf("separator after the last group: date = %q, want 2026-12-24", v)
+	}
+
+	// cursor on the separator before the month: "-" steps over it
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyHome})
+	for range 4 {
+		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	}
+	m = typeIntoEvent(m, "-")
+	if v, pos := date(); v != "2026-12-24" || pos != 5 {
+		t.Errorf("step over: date = %q pos %d, want 2026-12-24 pos 5", v, pos)
+	}
+	m = typeIntoEvent(m, "0")
+	if v, _ := date(); v != "2026-02-24" {
+		t.Errorf("overwrite after step: date = %q, want 2026-02-24", v)
+	}
+
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = typeIntoEvent(m, "19:30")
+	if v := m.inputs[eventFieldStart].Value(); v != "19:30" {
+		t.Errorf("start = %q, want 19:30", v)
+	}
+}

@@ -980,8 +980,9 @@ func (m PostDetailModel) Update(msg tea.Msg) (PostDetailModel, tea.Cmd) {
 				return m, nil
 			}
 			m.attendeesOpen = !m.attendeesOpen
+			m.attendees = nil // refetch on every open so attend/unattend and others' changes show
 			m = m.refreshIfReady()
-			if m.attendeesOpen && m.attendees == nil {
+			if m.attendeesOpen {
 				postID := m.post.ID
 				return m, func() tea.Msg { return FetchAttendeesMsg{PostID: postID} }
 			}
@@ -1222,7 +1223,7 @@ func (m PostDetailModel) renderFullPost(selected bool) (string, []postImageSlot)
 			body = body + "\n" + att
 		}
 		if m.post.Event != nil && innerWidth > 0 {
-			body = body + "\n" + m.renderEventBox(innerWidth, timeNow())
+			body = body + "\n\n" + m.renderEventBox(innerWidth, timeNow())
 		}
 	}
 
@@ -1316,7 +1317,13 @@ func (m PostDetailModel) renderEventBox(width int, now time.Time) string {
 	if title == "" {
 		title = "event"
 	}
-	// "╭─ " + title + " " + fill + " " + status + " ─╮"
+	// Fit the box to its content (border+padding = 4) or the header
+	// ("╭─ " + title + " " + fill + " " + status + " ─╮" = 9 + fill), capped at width.
+	contentW := 0
+	for _, l := range lines {
+		contentW = max(contentW, lipgloss.Width(l))
+	}
+	width = min(max(contentW+4, lipgloss.Width("◷ "+title)+lipgloss.Width(status)+9), width)
 	maxTitle := width - 8 - lipgloss.Width(status) - 1
 	title = ansi.Truncate("◷ "+title, max(maxTitle, 1), "…")
 	fill := max(width-8-lipgloss.Width(title)-lipgloss.Width(status), 1)
@@ -1353,7 +1360,7 @@ func (m PostDetailModel) eventActionLine(now time.Time) string {
 	if att != nil {
 		parts = append(parts, theme.Subtle.Render(fmt.Sprintf("%d going", att.AttendeesCount)))
 	}
-	parts = append(parts, theme.Subtle.Render("[A] who"))
+	parts = append(parts, theme.Subtle.Render("[A] attendees"))
 	return strings.Join(parts, theme.Subtle.Render(" · "))
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ragnar/cyber-tui/internal/api"
 	"github.com/ragnar/cyber-tui/internal/model"
+	"github.com/ragnar/cyber-tui/internal/ui/screens"
 )
 
 // attendApp returns an App with an upcoming event post open in PostDetail,
@@ -96,5 +97,26 @@ func TestAttendResult_StalePostIgnored(t *testing.T) {
 	a2, _, _ := a.handlePostDetail(attendResultMsg{postID: "other", att: model.Attendance{AttendeesCount: 99, Open: true}})
 	if strings.Contains(detailText(a2), "99") {
 		t.Error("result for another post was applied")
+	}
+}
+
+func TestFetchAttendees_AlsoRefetchesCount(t *testing.T) {
+	a := newTestApp()
+	_, cmd, _ := a.handlePostDetail(screens.FetchAttendeesMsg{PostID: "p1"})
+	batch, ok := cmd().(tea.BatchMsg)
+	if !ok {
+		t.Fatalf("cmd() = %T, want tea.BatchMsg", cmd())
+	}
+	var gotList, gotCount bool
+	for _, c := range batch {
+		switch c().(type) {
+		case attendeesLoadedMsg:
+			gotList = true
+		case attendanceLoadedMsg:
+			gotCount = true
+		}
+	}
+	if !gotList || !gotCount {
+		t.Errorf("attendees fetched = %v, attendance fetched = %v; want both", gotList, gotCount)
 	}
 }

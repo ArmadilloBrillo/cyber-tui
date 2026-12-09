@@ -153,7 +153,7 @@ func TestPostDetail_Attend_OptimisticRevertAndClosed(t *testing.T) {
 	}
 
 	m = m.SetAttendance("p1", model.Attendance{PostID: "p1", AttendeesCount: 12, Open: true})
-	if !strings.Contains(pdText(m), "[a] attend · 12 going · [A] who") {
+	if !strings.Contains(pdText(m), "[a] attend · 12 going · [A] attendees") {
 		t.Errorf("action line wrong:\n%s", pdText(m))
 	}
 
@@ -193,7 +193,7 @@ func TestPostDetail_Attend_AuthorHasNoToggle(t *testing.T) {
 	m := evDetail(t, time.UTC, "op")
 	m = m.SetAttendance("p1", model.Attendance{PostID: "p1", AttendeesCount: 4, Open: true})
 	text := pdText(m)
-	if strings.Contains(text, "[a]") || !strings.Contains(text, "4 going · [A] who") {
+	if strings.Contains(text, "[a]") || !strings.Contains(text, "4 going · [A] attendees") {
 		t.Errorf("author action line wrong:\n%s", text)
 	}
 	if _, cmd := m.Update(keyRune('a')); cmd != nil {
@@ -221,6 +221,10 @@ func TestPostDetail_AttendeeList(t *testing.T) {
 	if cmd != nil || m.AttendeesOpen() || strings.Contains(pdText(m), "@case") {
 		t.Error("second A should close the list without fetching")
 	}
+	m, cmd = m.Update(keyRune('A'))
+	if cmd == nil || !strings.Contains(pdText(m), "loading attendees") {
+		t.Error("reopening the list should refetch instead of showing the old one")
+	}
 }
 
 func keyRune(r rune) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}} }
@@ -243,5 +247,39 @@ func TestPostDetail_ApplyPostEdit_EventChangeRefetchesAttendance(t *testing.T) {
 	}
 	if strings.Contains(pdText(moved), "12 going") {
 		t.Error("pre-edit attendance still shown after the event changed")
+	}
+}
+
+func TestPostDetail_EventBox_FitsContent(t *testing.T) {
+	m := evDetail(t, time.UTC, "me")
+	for _, line := range strings.Split(pdText(m), "\n") {
+		if i := strings.Index(line, "╭─ ◷"); i >= 0 {
+			if w := ansi.StringWidth(strings.TrimRight(line[i:], " │")); w >= 90 {
+				t.Errorf("event box top is %d columns in a 100-column view, want fitted to content:\n%s", w, line)
+			}
+			return
+		}
+	}
+	t.Fatalf("event box not found:\n%s", pdText(m))
+}
+
+func TestListIcons_ProfileAndBookmarks(t *testing.T) {
+	p := evPost()
+	p.Attachments = []model.Attachment{{Type: "image"}, {Type: "audio"}}
+	reply := model.Reply{Content: "re", Attachments: []model.Attachment{{Type: "audio"}}}
+
+	prof := NewProfileModel()
+	prof, _ = prof.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	if got := ansi.Strip(prof.renderPostItem(p, false)); !strings.Contains(got, "🖼  ♫  ◷") {
+		t.Errorf("profile post icons missing:\n%s", got)
+	}
+	if got := ansi.Strip(prof.renderReplyItem(reply, false)); !strings.Contains(got, "↩  ♫ re") {
+		t.Errorf("profile reply icon missing:\n%s", got)
+	}
+
+	bm := NewBookmarksModel()
+	bm, _ = bm.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	if got := ansi.Strip(bm.renderItem(model.Bookmark{Type: "post", Post: &p}, false)); !strings.Contains(got, "🖼  ♫  ◷") {
+		t.Errorf("bookmark icons missing:\n%s", got)
 	}
 }

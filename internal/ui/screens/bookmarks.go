@@ -416,7 +416,11 @@ func (m BookmarksModel) renderItem(b model.Bookmark, selected bool) string {
 	if author != "" {
 		authorStyled = "  " + theme.Highlight.Render("@"+author)
 	}
-	left1 := typeTag + authorStyled + imageIcon(attachments, content)
+	var event *model.Event
+	if b.Post != nil {
+		event = b.Post.Event
+	}
+	left1 := typeTag + authorStyled + imageIcon(attachments, content) + audioIcon(attachments) + eventIcon(event)
 
 	// Line 1 right: "posted Xh ago · saved Yd ago"
 	postedStr := formatRelativeTime(createdAt, now, loc)

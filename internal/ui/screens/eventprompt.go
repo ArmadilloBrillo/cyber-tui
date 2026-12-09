@@ -3,6 +3,7 @@ package screens
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -176,26 +177,113 @@ func (m EventPromptModel) Update(msg tea.KeyMsg) (EventPromptModel, tea.Cmd) {
 	return m, cmd
 }
 
-// updateMasked keeps the date/time fields to digits, re-inserting the
-// separators after every key so only the digits are ever really edited.
+// updateMasked edits the date/time fields as a run of digits with fixed
+// separators: typing overwrites the digit under the cursor (or appends at
+// the end), backspace/delete remove one digit, and the cursor stays on the
+// same digit while the separators are re-inserted.
 func (m EventPromptModel) updateMasked(msg tea.KeyMsg) EventPromptModel {
 	in := &m.inputs[m.focus]
-	if msg.Type == tea.KeyRunes {
-		in.SetValue(in.Value() + string(msg.Runes))
-	} else {
-		*in, _ = in.Update(msg)
-	}
-	var formatted string
+	groups, sep := []int{2, 2}, ":"
 	if m.focus == eventFieldDate {
-		formatted = maskDigits(in.Value(), []int{4, 2, 2}, "-")
-	} else {
-		formatted = maskDigits(in.Value(), []int{2, 2}, ":")
+		groups, sep = []int{4, 2, 2}, "-"
 	}
-	if formatted != in.Value() {
-		in.SetValue(formatted)
+	atBoundary := func(di int) bool { return slices.Contains(boundaries(groups), di) }
+	limit := 0
+	for _, n := range groups {
+		limit += n
+	}
+	value, pos := in.Value(), in.Position()
+	if msg.Type == tea.KeyBackspace && pos == len([]rune(value)) && strings.HasSuffix(value, sep) {
+		in.SetValue(strings.TrimSuffix(value, sep)) // a typed trailing separator goes on its own
 		in.CursorEnd()
+		return m
 	}
+	digits, di := digitsBefore(value, pos)
+	trailingSep := false
+	switch msg.Type {
+	case tea.KeyRunes:
+		for _, r := range msg.Runes {
+			trailingSep = trailingSep && !unicode.IsDigit(r)
+			switch {
+			case string(r) == sep && atBoundary(di):
+				// Typed over the separator: step past it (the cursor is put
+				// after it below), or show it at the end of what is typed.
+				trailingSep = di == len(digits)
+			case !unicode.IsDigit(r):
+			case di < len(digits):
+				digits[di] = r
+				di++
+			case len(digits) < limit:
+				digits = append(digits, r)
+				di++
+			}
+		}
+	case tea.KeyBackspace:
+		if di > 0 {
+			digits = append(digits[:di-1], digits[di:]...)
+			di--
+		}
+	case tea.KeyDelete:
+		if di < len(digits) {
+			digits = append(digits[:di], digits[di+1:]...)
+		}
+	default:
+		before := in.Value()
+		*in, _ = in.Update(msg)
+		if in.Value() == before {
+			return m // cursor movement: leave the cursor where the key put it
+		}
+		digits, di = digitsBefore(in.Value(), in.Position())
+	}
+	formatted := maskDigits(string(digits), groups, sep)
+	if trailingSep {
+		formatted += sep
+	}
+	in.SetValue(formatted)
+	in.SetCursor(digitPos(formatted, di))
 	return m
+}
+
+// boundaries is the digit counts after which a separator falls.
+func boundaries(groups []int) []int {
+	var out []int
+	sum := 0
+	for _, n := range groups[:len(groups)-1] {
+		sum += n
+		out = append(out, sum)
+	}
+	return out
+}
+
+// digitsBefore returns the digits of s and how many of them sit before pos.
+func digitsBefore(s string, pos int) ([]rune, int) {
+	var digits []rune
+	di := 0
+	for i, r := range []rune(s) {
+		if !unicode.IsDigit(r) {
+			continue
+		}
+		if i < pos {
+			di++
+		}
+		digits = append(digits, r)
+	}
+	return digits, di
+}
+
+// digitPos is the rune position of the di-th digit in s (skipping
+// separators), or the end of s when di is past the last digit.
+func digitPos(s string, di int) int {
+	n := 0
+	for i, r := range []rune(s) {
+		if unicode.IsDigit(r) {
+			if n == di {
+				return i
+			}
+			n++
+		}
+	}
+	return len([]rune(s))
 }
 
 // maskDigits keeps the digits of s, at most the sum of groups, and joins

@@ -1138,7 +1138,8 @@ func (m ProfileModel) renderPostItem(p model.Post, selected bool) string {
 	}
 	ts := theme.Subtle.Render(displayTime(p.CreatedAt, m.location(), m.timeDisplayFormat, true) + editedSuffix(p.EditedAt))
 	previewText := cwPreview(p, m.revealCW)
-	left := theme.Highlight.Render("@"+p.AuthorUsername) + "  " + theme.Base.Render(truncateStr(previewText, innerWidth-lipgloss.Width(ts)-lipgloss.Width(theme.Highlight.Render("@"+p.AuthorUsername))-4))
+	author := theme.Highlight.Render("@"+p.AuthorUsername) + imageIcon(p.Attachments, p.Content) + audioIcon(p.Attachments) + eventIcon(p.Event)
+	left := author + "  " + theme.Base.Render(truncateStr(previewText, innerWidth-lipgloss.Width(ts)-lipgloss.Width(author)-4))
 	gap := innerWidth - lipgloss.Width(left) - lipgloss.Width(ts)
 	var line string
 	if gap > 0 {
@@ -1163,7 +1164,7 @@ func (m ProfileModel) renderReplyItem(r model.Reply, selected bool) string {
 		innerWidth = 40
 	}
 	ts := theme.Subtle.Render(displayTime(r.CreatedAt, m.location(), m.timeDisplayFormat, true) + editedSuffix(r.EditedAt))
-	tag := theme.Subtle.Render("↩ ")
+	tag := theme.Subtle.Render("↩") + imageIcon(r.Attachments, r.Content) + audioIcon(r.Attachments) + " "
 	previewMaxW := innerWidth - lipgloss.Width(ts) - lipgloss.Width(tag) - 2
 	if previewMaxW < 10 {
 		previewMaxW = 10
