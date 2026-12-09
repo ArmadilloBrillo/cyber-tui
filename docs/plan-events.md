@@ -101,3 +101,28 @@ Each phase is tested and shown before the next starts.
 - Start time in the past on edit is accepted only if unchanged.
 - Offsets with :30/:45 minutes; viewer offset equal to author offset.
 - Events with no end: attendance closes at start.
+
+## Review notes (folded in)
+
+- Phase 1 already covers: `event: null` on removal (pre-encoded
+  `json.RawMessage`), `eventTitle` / `eventStartAt` (epoch ms) on
+  notifications.
+- Shared helpers live in `internal/ui/screens/events.go` (status, status
+  text, duration, offset label, event time formats, `EventOffsets`). Phases
+  reuse them instead of re-implementing.
+- Feed body cache: status text is time-dependent. Render the event line
+  outside the cached body, or add a minute bucket to the cache key for
+  posts with an event. Same for any other screen cache.
+- `OpenForEdit` must drop `events` from the topics it loads; submit must not
+  send it.
+- `PanelHeight()` must count the compose `event` row, as it does for `song`.
+- `event_rescheduled` text needs the viewer location; `notifSummary` takes
+  only the notification today.
+- Event notifications may lack `targetId`; fall back to `PostSlug` +
+  `PostAuthorUsername` via `GetPostBySlug`.
+- Attend 409: re-fetch attendance and show the closed state instead of
+  reverting to `[a] attend`.
+- Settings PATCH sends only bookmark/reply/poke. Phase 6 round-trips every
+  key of the `notifications` object (known and unknown) so a TUI save can
+  never reset toggles set on the website, whatever the server's merge
+  semantics. No live PATCH needed to verify.
