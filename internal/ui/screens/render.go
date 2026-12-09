@@ -744,8 +744,7 @@ func renderChatMessages(msgs []model.Message, currentUser string, loc *time.Loca
 // support; frame drives the slow/wave/glitch animated styles.
 // renderChatMessages is a thin wrapper passing 0, so its existing call sites
 // are unaffected. Unlike cIRC's renderCircMessagesStyled, this has no
-// spoiler or "art" handling — C-Mail doesn't support either yet (see the
-// plan's Trade-offs section).
+// spoiler handling; "art" is drawn verbatim inside the bubble.
 func renderChatMessagesStyled(msgs []model.Message, currentUser string, loc *time.Location, timeDisplayFormat string, viewportWidth int, frame int) string {
 	if viewportWidth < 8 {
 		viewportWidth = 80
@@ -778,6 +777,19 @@ func renderChatMessagesStyled(msgs []model.Message, currentUser string, loc *tim
 
 		displayBody := messageDisplayBody(msg)
 		attachments := renderAttachments(messageAttachments(msg))
+		// ASCII art is column-sensitive: drawn verbatim, never wrapped, and
+		// allowed past the 3/4 cap (it is up to 80 columns); lines too wide
+		// for the screen are cut instead.
+		art := slices.Contains(msg.Style, styleArt)
+		capW := maxContentW
+		if art {
+			capW = max(viewportWidth-4, 4)
+			lines := strings.Split(strings.TrimRight(msg.Body, "\n"), "\n")
+			for i, l := range lines {
+				lines[i] = ansi.Truncate(l, capW, "")
+			}
+			displayBody = strings.Join(lines, "\n")
+		}
 
 		// Natural inner width: widest of the header, each raw body line, and
 		// each attachment line, capped at max.
@@ -792,10 +804,13 @@ func renderChatMessagesStyled(msgs []model.Message, currentUser string, loc *tim
 				naturalW = w
 			}
 		}
-		naturalW = min(naturalW, maxContentW)
+		naturalW = min(naturalW, capW)
 
-		raw := hardBreaks(substituteChars(displayBody, msg.ID, msg.Style, frame))
-		body := applyAttributeStyle(strings.TrimRight(markdown.Render(raw, naturalW), "\n"), msg.Style)
+		body := displayBody
+		if !art {
+			raw := hardBreaks(substituteChars(displayBody, msg.ID, msg.Style, frame))
+			body = applyAttributeStyle(strings.TrimRight(markdown.Render(raw, naturalW), "\n"), msg.Style)
+		}
 		if slices.Contains(msg.Style, styleBlink) && !blinkVisible(frame) {
 			bodyLines := strings.Split(body, "\n")
 			for i := range bodyLines {
