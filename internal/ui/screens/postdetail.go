@@ -445,6 +445,21 @@ func (m PostDetailModel) SetEditPanelAudioAttachment(a model.Attachment) PostDet
 	return m
 }
 
+// EditPanelEvent returns the edit panel's pending event and the post's
+// saved event.
+func (m PostDetailModel) EditPanelEvent() (pending, original *model.Event) {
+	return m.editPanel.PendingEvent(), m.editPanel.OriginalEvent()
+}
+
+// SetEditPanelEvent sets or (nil) removes the edit panel's pending event.
+func (m PostDetailModel) SetEditPanelEvent(e *model.Event) PostDetailModel {
+	m.editPanel = m.editPanel.SetPendingEvent(e)
+	if m.ready {
+		m.viewport.Height = m.viewportHeight()
+	}
+	return m
+}
+
 func (m PostDetailModel) SetError(err error) PostDetailModel {
 	m.err = err
 	m.loading = false
@@ -489,7 +504,7 @@ func (m PostDetailModel) CanEditSelected() bool {
 // ApplyPostEdit overwrites the edited fields of the open post after a
 // successful PATCH. Attachments is only applied when attachmentsTouched —
 // see FeedModel.ApplyPostEdit's doc comment for why.
-func (m PostDetailModel) ApplyPostEdit(content, title, contentWarning string, topics []string, isPublic, isNSFW bool, editedAt time.Time, attachments []model.Attachment, attachmentsTouched bool) PostDetailModel {
+func (m PostDetailModel) ApplyPostEdit(content, title, contentWarning string, topics []string, isPublic, isNSFW bool, editedAt time.Time, attachments []model.Attachment, attachmentsTouched bool, event *model.Event, eventTouched bool) PostDetailModel {
 	m.post.Content = content
 	m.post.Title = title
 	m.post.ContentWarning = contentWarning
@@ -500,6 +515,10 @@ func (m PostDetailModel) ApplyPostEdit(content, title, contentWarning string, to
 	if attachmentsTouched {
 		m.post.Attachments = attachments
 	}
+	if eventTouched {
+		m.post.Event = event
+	}
+	m.post.Topics = withEventsTopic(topics, m.post.Event)
 	if m.ready {
 		m = m.refreshContent()
 	}
@@ -740,12 +759,13 @@ func (m PostDetailModel) Update(msg tea.Msg) (PostDetailModel, tea.Cmd) {
 			attachmentTouched := m.editPanel.AttachmentTouched()
 			audioAttachment := m.editPanel.PendingAudio()
 			otherAttachments := m.editPanel.OtherAttachments()
+			event, eventTouched := m.editPanel.PendingEvent(), m.editPanel.EventTouched()
 			m.editPanel = m.editPanel.Close()
 			if m.ready {
 				m.viewport.Height = m.viewportHeight()
 			}
 			return m, func() tea.Msg {
-				return SubmitPostEditMsg{PostID: postID, Content: content, Title: title, ContentWarning: contentWarning, Topics: topics, IsPublic: isPublic, IsNSFW: isNSFW, AttachmentTouched: attachmentTouched, AudioAttachment: audioAttachment, OtherAttachments: otherAttachments}
+				return SubmitPostEditMsg{PostID: postID, Content: content, Title: title, ContentWarning: contentWarning, Topics: topics, IsPublic: isPublic, IsNSFW: isNSFW, AttachmentTouched: attachmentTouched, AudioAttachment: audioAttachment, OtherAttachments: otherAttachments, Event: event, EventTouched: eventTouched}
 			}
 		}
 		content := msg.Content
