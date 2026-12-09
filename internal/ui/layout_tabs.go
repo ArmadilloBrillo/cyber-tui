@@ -539,6 +539,8 @@ func (l TabsLayout) renderHelpModal(a App) string {
 				row("e", "edit own, <5min"),
 				row("p", "view profile"),
 				row("c", "message"),
+				row("a", "attend event"),
+				row("A", "who's attending"),
 			)
 		}
 	case screenProfile:

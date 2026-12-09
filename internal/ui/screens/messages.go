@@ -364,3 +364,17 @@ type PathPromptCancelMsg struct{}
 // 'e' on the picker's "custom" row but starting from the post's colors
 // instead of the current theme's.
 type PreviewPostThemeMsg struct{ Palette theme.Palette }
+
+// ToggleAttendMsg is emitted by PostDetail when the user presses 'a' on a
+// post with an event, after it has applied the change optimistically.
+// Attend is the new state: true to attend, false to stop attending.
+type ToggleAttendMsg struct {
+	PostID string
+	Attend bool
+}
+
+// FetchAttendeesMsg is emitted by PostDetail when its attendee list is
+// opened (or must be refreshed) and App should load the first page.
+type FetchAttendeesMsg struct {
+	PostID string
+}
