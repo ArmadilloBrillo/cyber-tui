@@ -222,3 +222,23 @@ func TestEditPostCmd_EventEdit403_Surfaced(t *testing.T) {
 		t.Errorf("editPostCmd() = %#v, want an error notifyMsg", msg)
 	}
 }
+
+func TestScreenHints_CtrlE_OnlyWhereEventsCanBeAttached(t *testing.T) {
+	hasEventHint := func(a App) bool {
+		for _, h := range (TabsLayout{}).screenHints(&a) {
+			if h.key == "Ctrl+e" {
+				return true
+			}
+		}
+		return false
+	}
+	if a := feedPanelOpenApp(t); !hasEventHint(a) {
+		t.Error("feed new-post panel: Ctrl+e hint missing")
+	}
+	if a := setupGuildPanelOpen(t, loggedInApp()); !hasEventHint(a) {
+		t.Error("guild new-thread panel: Ctrl+e hint missing")
+	}
+	if a := setupFeedFlagPromptOpen(loggedInApp()); hasEventHint(a) {
+		t.Error("feed flag prompt: Ctrl+e hint shown where ctrl+e does nothing")
+	}
+}
