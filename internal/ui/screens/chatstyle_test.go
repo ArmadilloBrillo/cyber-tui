@@ -3,6 +3,11 @@ package screens
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/ragnar/cyber-tui/internal/model"
 )
 
 func TestSubstituteChars_L33t(t *testing.T) {
@@ -174,5 +179,39 @@ func TestHasAnimatedStyle(t *testing.T) {
 		if got := hasAnimatedStyle(c.styles); got != c.want {
 			t.Errorf("hasAnimatedStyle(%v) = %v, want %v", c.styles, got, c.want)
 		}
+	}
+}
+
+func TestRenderChatMessages_ArtVerbatimInBubble(t *testing.T) {
+	art := "  /\\_/\\  *not bold*\n ( o.o )\n  > ^ <"
+	wide := strings.Repeat("#", 70)
+	msg := func(from, body string) model.Message {
+		return model.Message{ID: "m1", From: model.User{Username: from}, Body: body, Style: []string{styleArt}, CreatedAt: time.Now()}
+	}
+	strip := func(s string) []string { return strings.Split(ansi.Strip(s), "\n") }
+
+	got := strip(renderChatMessages([]model.Message{msg("molly", art)}, "me", time.UTC, "", 80))
+	for i, want := range strings.Split(art, "\n") {
+		if line := got[2+i]; !strings.HasPrefix(line, "│ "+want+" ") {
+			t.Errorf("art line %d = %q, want it to start with %q", i, line, "│ "+want)
+		}
+	}
+
+	// 70 columns is past the 3/4 cap (56) of an 80-column viewport but fits.
+	got = strip(renderChatMessages([]model.Message{msg("molly", wide)}, "me", time.UTC, "", 80))
+	if !strings.Contains(got[2], wide) || len(got) != 6 {
+		t.Errorf("wide art wrapped or cut:\n%s", strings.Join(got, "\n"))
+	}
+
+	// A 40-column viewport cuts the line at 36 instead of wrapping it.
+	got = strip(renderChatMessages([]model.Message{msg("molly", wide)}, "me", time.UTC, "", 40))
+	if !strings.Contains(got[2], strings.Repeat("#", 36)+" │") || strings.Contains(got[2], strings.Repeat("#", 37)) || len(got) != 6 {
+		t.Errorf("narrow viewport: art not cut to 36 columns:\n%s", strings.Join(got, "\n"))
+	}
+
+	// Own art is right-aligned like any own message.
+	got = strip(renderChatMessages([]model.Message{msg("me", " ( o.o )")}, "me", time.UTC, "", 80))
+	if !strings.HasSuffix(strings.TrimRight(got[0], " "), "╮") || !strings.HasPrefix(got[0], "    ") {
+		t.Errorf("own art not right-aligned:\n%s", strings.Join(got, "\n"))
 	}
 }
