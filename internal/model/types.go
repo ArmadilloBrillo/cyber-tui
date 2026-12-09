@@ -210,15 +210,23 @@ type TypingUser struct {
 
 // NotificationPrefs maps to the notifications sub-object in GET/PATCH /v1/settings.
 type NotificationPrefs struct {
-	Bookmark bool
-	Reply    bool
-	Poke     bool
+	Bookmark         bool
+	Reply            bool
+	Poke             bool
+	EventStarting    bool
+	EventAttending   bool
+	EventRescheduled bool
+	EventCancelled   bool
 }
 
 // Settings maps to the fields returned by GET /v1/settings.
 // KeyboardBindings is an opaque JSON object — not modelled yet.
 type Settings struct {
-	Notifications        NotificationPrefs
+	Notifications NotificationPrefs
+	// OtherNotifications holds the notifications keys the TUI does not model,
+	// sent back unchanged on PATCH so a save never resets toggles set on the
+	// website. Kept outside NotificationPrefs so that struct stays comparable.
+	OtherNotifications   map[string]any
 	FilterNSFW           bool
 	ShowFollowerCount    bool
 	AutoWatchOnReply     bool

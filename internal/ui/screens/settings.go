@@ -65,6 +65,38 @@ var settingsGroups = []settingsGroup{
 				},
 			},
 			{
+				label: "event starting", kind: "bool",
+				getBool: func(m SettingsModel) bool { return m.settings.Notifications.EventStarting },
+				toggle: func(m SettingsModel) SettingsModel {
+					m.settings.Notifications.EventStarting = !m.settings.Notifications.EventStarting
+					return m
+				},
+			},
+			{
+				label: "event moved", kind: "bool",
+				getBool: func(m SettingsModel) bool { return m.settings.Notifications.EventRescheduled },
+				toggle: func(m SettingsModel) SettingsModel {
+					m.settings.Notifications.EventRescheduled = !m.settings.Notifications.EventRescheduled
+					return m
+				},
+			},
+			{
+				label: "event cancelled", kind: "bool",
+				getBool: func(m SettingsModel) bool { return m.settings.Notifications.EventCancelled },
+				toggle: func(m SettingsModel) SettingsModel {
+					m.settings.Notifications.EventCancelled = !m.settings.Notifications.EventCancelled
+					return m
+				},
+			},
+			{
+				label: "new attendees", kind: "bool",
+				getBool: func(m SettingsModel) bool { return m.settings.Notifications.EventAttending },
+				toggle: func(m SettingsModel) SettingsModel {
+					m.settings.Notifications.EventAttending = !m.settings.Notifications.EventAttending
+					return m
+				},
+			},
+			{
 				// Words/phrases that raise a Notifications-tab entry (and,
 				// subject to the desktop-notifications toggle above, an OSC 9
 				// toast) wherever content is scanned — cIRC, C-Mail, posts,
