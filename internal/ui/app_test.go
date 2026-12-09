@@ -7669,3 +7669,41 @@ func TestConfirmExit_CtrlCStillQuitsImmediately(t *testing.T) {
 		t.Error("ctrl+c must quit immediately even with confirmExit on")
 	}
 }
+
+type slugSpyClient struct {
+	*api.MockClient
+	username, slug string
+}
+
+func (c *slugSpyClient) GetPostBySlug(username, slug string) (model.Post, error) {
+	c.username, c.slug = username, slug
+	return model.Post{ID: "p9", AuthorUsername: username, Slug: slug}, nil
+}
+
+func TestShowNotificationPost_NoPostID_LoadsBySlug(t *testing.T) {
+	client := &slugSpyClient{MockClient: api.NewMockClient()}
+	a := NewApp(client)
+	_, cmd, ok := a.handleNotifications(screens.ShowNotificationPostMsg{NotifID: "n1", PostSlug: "movie-night", AuthorUsername: "castle"})
+	if !ok || cmd == nil {
+		t.Fatal("expected the message to be handled with a cmd")
+	}
+	batch, isBatch := cmd().(tea.BatchMsg)
+	if !isBatch {
+		t.Fatal("expected a batch")
+	}
+	var loaded *urlPostLoadedMsg
+	for _, c := range batch {
+		if m, is := c().(urlPostLoadedMsg); is {
+			loaded = &m
+		}
+	}
+	if loaded == nil {
+		t.Fatal("expected a urlPostLoadedMsg from the batch")
+	}
+	if client.username != "castle" || client.slug != "movie-night" {
+		t.Errorf("GetPostBySlug(%q, %q), want (castle, movie-night)", client.username, client.slug)
+	}
+	if loaded.origin != screenNotifications {
+		t.Errorf("origin = %v, want screenNotifications", loaded.origin)
+	}
+}

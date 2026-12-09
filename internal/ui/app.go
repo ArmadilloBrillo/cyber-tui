@@ -5632,6 +5632,9 @@ func (a *App) handleNotifications(msg tea.Msg) (*App, tea.Cmd, bool) {
 			a.polledUnreadCount--
 		}
 		a.pendingReplyID = msg.ReplyID
+		if msg.PostID == "" {
+			return a, tea.Batch(a.markNotifReadCmd(msg.NotifID), a.loadPostBySlugCmd(msg.AuthorUsername, msg.PostSlug, screenNotifications)), true
+		}
 		return a, tea.Batch(a.markNotifReadCmd(msg.NotifID), a.loadPostAndShowCmd(msg.PostID)), true
 	case notifPostLoadedMsg:
 		a.postDetailReturn = screenNotifications
@@ -5869,7 +5872,7 @@ func (a App) desktopNotifyForNewNotifs(notifs []model.Notification) (App, tea.Cm
 		if !ok || !a.shouldDesktopNotify(src) {
 			continue
 		}
-		toasts = append(toasts, desktopNotifyCmd("cyberspace", screens.NotifToastText(n)))
+		toasts = append(toasts, desktopNotifyCmd("cyberspace", screens.NotifToastText(n, a.loc)))
 	}
 	a.lastNotifiedAt = newest
 	switch {

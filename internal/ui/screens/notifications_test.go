@@ -503,7 +503,7 @@ func TestNotifs_P_EmptyList_IsNoop(t *testing.T) {
 
 func TestNotifSummary_ThreadReply_WithAuthor(t *testing.T) {
 	n := model.Notification{Type: "thread_reply", ThreadAuthorUsername: "7spires"}
-	result := notifSummary(n)
+	result := notifSummary(n, time.UTC)
 	if result != "replied in @7spires's thread." {
 		t.Errorf("unexpected summary: %q", result)
 	}
@@ -511,7 +511,7 @@ func TestNotifSummary_ThreadReply_WithAuthor(t *testing.T) {
 
 func TestNotifSummary_ThreadReply_NoAuthor(t *testing.T) {
 	n := model.Notification{Type: "thread_reply"}
-	result := notifSummary(n)
+	result := notifSummary(n, time.UTC)
 	if result != "replied in a thread you're following." {
 		t.Errorf("unexpected summary: %q", result)
 	}
@@ -521,7 +521,7 @@ func TestNotifSummary_ThreadReply_NoAuthor(t *testing.T) {
 
 func TestNotifSummary_Reply_WithGuild(t *testing.T) {
 	n := model.Notification{Type: "reply", GuildName: "technica"}
-	if got := notifSummary(n); got != "replied to your post in #technica." {
+	if got := notifSummary(n, time.UTC); got != "replied to your post in #technica." {
 		t.Errorf("unexpected summary: %q", got)
 	}
 }
@@ -529,7 +529,7 @@ func TestNotifSummary_Reply_WithGuild(t *testing.T) {
 // The server sends guildSlug (not guildName) for guild replies; it must drive the clause.
 func TestNotifSummary_Reply_WithGuildSlug(t *testing.T) {
 	n := model.Notification{Type: "reply", GuildSlug: "chooms"}
-	if got := notifSummary(n); got != "replied to your post in #chooms." {
+	if got := notifSummary(n, time.UTC); got != "replied to your post in #chooms." {
 		t.Errorf("unexpected summary: %q", got)
 	}
 }
@@ -537,14 +537,14 @@ func TestNotifSummary_Reply_WithGuildSlug(t *testing.T) {
 // When both are present the slug (the stable lowercase handle) wins.
 func TestNotifSummary_GuildSlug_PreferredOverName(t *testing.T) {
 	n := model.Notification{Type: "reply", GuildName: "CHOOMS", GuildSlug: "chooms"}
-	if got := notifSummary(n); got != "replied to your post in #chooms." {
+	if got := notifSummary(n, time.UTC); got != "replied to your post in #chooms." {
 		t.Errorf("expected slug to win, got: %q", got)
 	}
 }
 
 func TestNotifSummary_ThreadReply_WithGuild(t *testing.T) {
 	n := model.Notification{Type: "thread_reply", ThreadAuthorUsername: "7spires", GuildName: "technica"}
-	if got := notifSummary(n); got != "replied in @7spires's thread in #technica." {
+	if got := notifSummary(n, time.UTC); got != "replied in @7spires's thread in #technica." {
 		t.Errorf("unexpected summary: %q", got)
 	}
 }
@@ -552,14 +552,14 @@ func TestNotifSummary_ThreadReply_WithGuild(t *testing.T) {
 func TestNotifSummary_NewPost_WithGuild_PreservesCasing(t *testing.T) {
 	// Guild names keep their own casing; only a leading # is added.
 	n := model.Notification{Type: "new_post_following", GuildName: "CHOOMS"}
-	if got := notifSummary(n); got != "published something in #CHOOMS." {
+	if got := notifSummary(n, time.UTC); got != "published something in #CHOOMS." {
 		t.Errorf("unexpected summary: %q", got)
 	}
 }
 
 func TestNotifSummary_Reply_NoGuild_Unchanged(t *testing.T) {
 	n := model.Notification{Type: "reply"}
-	if got := notifSummary(n); got != "replied to your post." {
+	if got := notifSummary(n, time.UTC); got != "replied to your post." {
 		t.Errorf("non-guild reply must be unchanged, got %q", got)
 	}
 }
@@ -567,7 +567,7 @@ func TestNotifSummary_Reply_NoGuild_Unchanged(t *testing.T) {
 func TestNotifSummary_Mention_NoGuildClause(t *testing.T) {
 	// *_mention types are intentionally excluded from the guild clause.
 	n := model.Notification{Type: "post_mention", GuildName: "technica"}
-	if got := notifSummary(n); got != "mentioned you in a post." {
+	if got := notifSummary(n, time.UTC); got != "mentioned you in a post." {
 		t.Errorf("mention should not get a guild clause, got %q", got)
 	}
 }
@@ -600,7 +600,7 @@ func TestNotifIcon_NewFollower(t *testing.T) {
 
 func TestNotifSummary_ReplyMention(t *testing.T) {
 	n := model.Notification{Type: "reply_mention"}
-	result := notifSummary(n)
+	result := notifSummary(n, time.UTC)
 	if result != "mentioned you in a reply." {
 		t.Errorf("expected 'mentioned you in a reply.', got %q", result)
 	}
@@ -639,7 +639,7 @@ func TestNotifs_Enter_GuildNewThread_EmitsShowPost(t *testing.T) {
 
 func TestNotifSummary_GuildNewThread_WithName(t *testing.T) {
 	n := model.Notification{Type: "guild_new_thread", GuildName: "technica"}
-	result := notifSummary(n)
+	result := notifSummary(n, time.UTC)
 	if result != "posted a new thread in #technica." {
 		t.Errorf("unexpected summary: %q", result)
 	}
@@ -647,7 +647,7 @@ func TestNotifSummary_GuildNewThread_WithName(t *testing.T) {
 
 func TestNotifSummary_GuildNewThread_NoName(t *testing.T) {
 	n := model.Notification{Type: "guild_new_thread"}
-	result := notifSummary(n)
+	result := notifSummary(n, time.UTC)
 	if result != "posted a new thread." {
 		t.Errorf("unexpected summary: %q", result)
 	}
@@ -663,8 +663,8 @@ func TestNotifIcon_GuildNewThread(t *testing.T) {
 
 func TestNotifSummary_Unfollowed(t *testing.T) {
 	n := model.Notification{Type: "unfollowed"}
-	if notifSummary(n) != "unfollowed you." {
-		t.Errorf("unexpected summary: %q", notifSummary(n))
+	if notifSummary(n, time.UTC) != "unfollowed you." {
+		t.Errorf("unexpected summary: %q", notifSummary(n, time.UTC))
 	}
 }
 
@@ -677,8 +677,8 @@ func TestNotifIcon_Unfollowed(t *testing.T) {
 
 func TestNotifSummary_PostMention(t *testing.T) {
 	n := model.Notification{Type: "post_mention"}
-	if notifSummary(n) != "mentioned you in a post." {
-		t.Errorf("unexpected summary: %q", notifSummary(n))
+	if notifSummary(n, time.UTC) != "mentioned you in a post." {
+		t.Errorf("unexpected summary: %q", notifSummary(n, time.UTC))
 	}
 }
 
@@ -691,21 +691,21 @@ func TestNotifIcon_PostMention(t *testing.T) {
 
 func TestNotifSummary_ChatMention(t *testing.T) {
 	n := model.Notification{Type: "chat_mention"}
-	if notifSummary(n) != "mentioned you in chat." {
-		t.Errorf("unexpected summary: %q", notifSummary(n))
+	if notifSummary(n, time.UTC) != "mentioned you in chat." {
+		t.Errorf("unexpected summary: %q", notifSummary(n, time.UTC))
 	}
 }
 
 func TestNotifSummary_ChatMention_WithRoomName(t *testing.T) {
 	n := model.Notification{Type: "chat_mention", RoomName: "The Sprawl", RoomSlug: "cyberspace"}
-	if got, want := notifSummary(n), "mentioned you in #The Sprawl."; got != want {
+	if got, want := notifSummary(n, time.UTC), "mentioned you in #The Sprawl."; got != want {
 		t.Errorf("summary mismatch: got %q, want %q", got, want)
 	}
 }
 
 func TestNotifSummary_ChatMention_RoomSlugFallback(t *testing.T) {
 	n := model.Notification{Type: "chat_mention", RoomSlug: "cyberspace"}
-	if got, want := notifSummary(n), "mentioned you in #cyberspace."; got != want {
+	if got, want := notifSummary(n, time.UTC), "mentioned you in #cyberspace."; got != want {
 		t.Errorf("summary mismatch: got %q, want %q", got, want)
 	}
 }
@@ -719,8 +719,8 @@ func TestNotifIcon_ChatMention(t *testing.T) {
 
 func TestNotifSummary_DmMessage(t *testing.T) {
 	n := model.Notification{Type: "dm_message"}
-	if notifSummary(n) != "sent you a message." {
-		t.Errorf("unexpected summary: %q", notifSummary(n))
+	if notifSummary(n, time.UTC) != "sent you a message." {
+		t.Errorf("unexpected summary: %q", notifSummary(n, time.UTC))
 	}
 }
 
@@ -733,15 +733,15 @@ func TestNotifIcon_DmMessage(t *testing.T) {
 
 func TestNotifSummary_SupporterGranted(t *testing.T) {
 	n := model.Notification{Type: "supporter_granted"}
-	if notifSummary(n) != "granted you Supporter status." {
-		t.Errorf("unexpected summary: %q", notifSummary(n))
+	if notifSummary(n, time.UTC) != "granted you Supporter status." {
+		t.Errorf("unexpected summary: %q", notifSummary(n, time.UTC))
 	}
 }
 
 func TestNotifSummary_SupporterRemoved(t *testing.T) {
 	n := model.Notification{Type: "supporter_removed"}
-	if notifSummary(n) != "removed your Supporter status." {
-		t.Errorf("unexpected summary: %q", notifSummary(n))
+	if notifSummary(n, time.UTC) != "removed your Supporter status." {
+		t.Errorf("unexpected summary: %q", notifSummary(n, time.UTC))
 	}
 }
 
@@ -754,15 +754,15 @@ func TestNotifIcon_Supporter(t *testing.T) {
 
 func TestNotifSummary_HackerGranted(t *testing.T) {
 	n := model.Notification{Type: "hacker_granted"}
-	if notifSummary(n) != "granted you Hacker status." {
-		t.Errorf("unexpected summary: %q", notifSummary(n))
+	if notifSummary(n, time.UTC) != "granted you Hacker status." {
+		t.Errorf("unexpected summary: %q", notifSummary(n, time.UTC))
 	}
 }
 
 func TestNotifSummary_HackerRemoved(t *testing.T) {
 	n := model.Notification{Type: "hacker_removed"}
-	if notifSummary(n) != "removed your Hacker status." {
-		t.Errorf("unexpected summary: %q", notifSummary(n))
+	if notifSummary(n, time.UTC) != "removed your Hacker status." {
+		t.Errorf("unexpected summary: %q", notifSummary(n, time.UTC))
 	}
 }
 
@@ -775,29 +775,29 @@ func TestNotifIcon_Hacker(t *testing.T) {
 
 func TestNotifSummary_ImagePermissionGranted(t *testing.T) {
 	n := model.Notification{Type: "image_permission_granted"}
-	if notifSummary(n) != "granted you image permissions." {
-		t.Errorf("unexpected summary: %q", notifSummary(n))
+	if notifSummary(n, time.UTC) != "granted you image permissions." {
+		t.Errorf("unexpected summary: %q", notifSummary(n, time.UTC))
 	}
 }
 
 func TestNotifSummary_ImagePermissionRemoved(t *testing.T) {
 	n := model.Notification{Type: "image_permission_removed"}
-	if notifSummary(n) != "removed your image permissions." {
-		t.Errorf("unexpected summary: %q", notifSummary(n))
+	if notifSummary(n, time.UTC) != "removed your image permissions." {
+		t.Errorf("unexpected summary: %q", notifSummary(n, time.UTC))
 	}
 }
 
 func TestNotifSummary_AttachmentPermissionGranted(t *testing.T) {
 	n := model.Notification{Type: "attachment_permission_granted"}
-	if notifSummary(n) != "granted you attachment permissions." {
-		t.Errorf("unexpected summary: %q", notifSummary(n))
+	if notifSummary(n, time.UTC) != "granted you attachment permissions." {
+		t.Errorf("unexpected summary: %q", notifSummary(n, time.UTC))
 	}
 }
 
 func TestNotifSummary_AttachmentPermissionRemoved(t *testing.T) {
 	n := model.Notification{Type: "attachment_permission_removed"}
-	if notifSummary(n) != "removed your attachment permissions." {
-		t.Errorf("unexpected summary: %q", notifSummary(n))
+	if notifSummary(n, time.UTC) != "removed your attachment permissions." {
+		t.Errorf("unexpected summary: %q", notifSummary(n, time.UTC))
 	}
 }
 
@@ -810,8 +810,8 @@ func TestNotifIcon_Permission(t *testing.T) {
 
 func TestNotifSummary_SystemBan(t *testing.T) {
 	n := model.Notification{Type: "system_ban"}
-	if notifSummary(n) != "your account has been banned." {
-		t.Errorf("unexpected summary: %q", notifSummary(n))
+	if notifSummary(n, time.UTC) != "your account has been banned." {
+		t.Errorf("unexpected summary: %q", notifSummary(n, time.UTC))
 	}
 }
 
@@ -1004,6 +1004,7 @@ var allKnownNotifTypes = []string{
 	"moderator_permissions_changed", "api_access_granted", "api_access_removed",
 	"edit_access_granted", "edit_access_removed", "post_cooldown", "rate_limit_warning",
 	"gift_received", "gift_sent", "keyword_match",
+	"event_starting", "event_attending", "event_rescheduled", "event_cancelled",
 }
 
 func TestNotifCategories_CoverAllKnownTypesExactlyOnce(t *testing.T) {
@@ -1482,7 +1483,7 @@ func TestNotifs_RenderNotif_ChatMention_ShowsMessagePreview(t *testing.T) {
 
 func TestNotifSummary_GraffitiMention(t *testing.T) {
 	n := model.Notification{Type: "graffiti_mention"}
-	if got, want := notifSummary(n), "mentioned you in a graffiti wall post."; got != want {
+	if got, want := notifSummary(n, time.UTC), "mentioned you in a graffiti wall post."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
@@ -1496,14 +1497,14 @@ func TestNotifIcon_GraffitiMention(t *testing.T) {
 
 func TestNotifSummary_ModeratorGranted(t *testing.T) {
 	n := model.Notification{Type: "moderator_granted"}
-	if got, want := notifSummary(n), "granted you Moderator status."; got != want {
+	if got, want := notifSummary(n, time.UTC), "granted you Moderator status."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
 
 func TestNotifSummary_ModeratorRemoved(t *testing.T) {
 	n := model.Notification{Type: "moderator_removed"}
-	if got, want := notifSummary(n), "removed your Moderator status."; got != want {
+	if got, want := notifSummary(n, time.UTC), "removed your Moderator status."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
@@ -1517,14 +1518,14 @@ func TestNotifIcon_Moderator(t *testing.T) {
 
 func TestNotifSummary_APIAccessGranted(t *testing.T) {
 	n := model.Notification{Type: "api_access_granted"}
-	if got, want := notifSummary(n), "granted you API access."; got != want {
+	if got, want := notifSummary(n, time.UTC), "granted you API access."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
 
 func TestNotifSummary_APIAccessRemoved(t *testing.T) {
 	n := model.Notification{Type: "api_access_removed"}
-	if got, want := notifSummary(n), "revoked your API access."; got != want {
+	if got, want := notifSummary(n, time.UTC), "revoked your API access."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
@@ -1538,7 +1539,7 @@ func TestNotifIcon_APIAccess(t *testing.T) {
 
 func TestNotifSummary_SystemBanLifted(t *testing.T) {
 	n := model.Notification{Type: "system_ban_lifted"}
-	if got, want := notifSummary(n), "your ban has been lifted."; got != want {
+	if got, want := notifSummary(n, time.UTC), "your ban has been lifted."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
@@ -1552,7 +1553,7 @@ func TestNotifIcon_SystemBanLifted(t *testing.T) {
 
 func TestNotifSummary_PostCooldown(t *testing.T) {
 	n := model.Notification{Type: "post_cooldown"}
-	if got, want := notifSummary(n), "a post was rate-limited and saved as a note instead."; got != want {
+	if got, want := notifSummary(n, time.UTC), "a post was rate-limited and saved as a note instead."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
@@ -1566,7 +1567,7 @@ func TestNotifIcon_PostCooldown(t *testing.T) {
 
 func TestNotifSummary_RateLimitWarning(t *testing.T) {
 	n := model.Notification{Type: "rate_limit_warning"}
-	if got, want := notifSummary(n), "you're approaching a posting limit."; got != want {
+	if got, want := notifSummary(n, time.UTC), "you're approaching a posting limit."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
@@ -1580,14 +1581,14 @@ func TestNotifIcon_RateLimitWarning(t *testing.T) {
 
 func TestNotifSummary_GuildChatMessage_WithRoomName(t *testing.T) {
 	n := model.Notification{Type: "guild_chat_message", RoomName: "The Sprawl", RoomSlug: "cyberspace"}
-	if got, want := notifSummary(n), "posted in #The Sprawl."; got != want {
+	if got, want := notifSummary(n, time.UTC), "posted in #The Sprawl."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
 
 func TestNotifSummary_GuildChatMessage_RoomSlugFallback(t *testing.T) {
 	n := model.Notification{Type: "guild_chat_message", RoomSlug: "cyberspace"}
-	if got, want := notifSummary(n), "posted in #cyberspace."; got != want {
+	if got, want := notifSummary(n, time.UTC), "posted in #cyberspace."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
@@ -1601,7 +1602,7 @@ func TestNotifIcon_GuildChatMessage(t *testing.T) {
 
 func TestNotifSummary_ModeratorPermissionsChanged(t *testing.T) {
 	n := model.Notification{Type: "moderator_permissions_changed"}
-	if got, want := notifSummary(n), "changed your Moderator permissions."; got != want {
+	if got, want := notifSummary(n, time.UTC), "changed your Moderator permissions."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
@@ -1615,14 +1616,14 @@ func TestNotifIcon_ModeratorPermissionsChanged(t *testing.T) {
 
 func TestNotifSummary_EditAccessGranted(t *testing.T) {
 	n := model.Notification{Type: "edit_access_granted"}
-	if got, want := notifSummary(n), "granted you edit access."; got != want {
+	if got, want := notifSummary(n, time.UTC), "granted you edit access."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
 
 func TestNotifSummary_EditAccessRemoved(t *testing.T) {
 	n := model.Notification{Type: "edit_access_removed"}
-	if got, want := notifSummary(n), "revoked your edit access."; got != want {
+	if got, want := notifSummary(n, time.UTC), "revoked your edit access."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
@@ -1636,14 +1637,14 @@ func TestNotifIcon_EditAccess(t *testing.T) {
 
 func TestNotifSummary_GiftReceived(t *testing.T) {
 	n := model.Notification{Type: "gift_received"}
-	if got, want := notifSummary(n), "sent you a gift."; got != want {
+	if got, want := notifSummary(n, time.UTC), "sent you a gift."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
 
 func TestNotifSummary_GiftSent(t *testing.T) {
 	n := model.Notification{Type: "gift_sent"}
-	if got, want := notifSummary(n), "gift sent."; got != want {
+	if got, want := notifSummary(n, time.UTC), "gift sent."; got != want {
 		t.Errorf("unexpected summary: got %q, want %q", got, want)
 	}
 }
@@ -1736,7 +1737,7 @@ func TestNotifs_C_NoActor_IsNoop(t *testing.T) {
 func TestNotifToastText_ReplyWithActor(t *testing.T) {
 	got := NotifToastText(model.Notification{
 		Type: "reply", Actor: model.NotificationActor{Username: "alice"},
-	})
+	}, time.UTC)
 	if got != "@alice replied to your post." {
 		t.Errorf("got %q", got)
 	}
@@ -1747,7 +1748,7 @@ func TestNotifToastText_MentionAppendsPreview(t *testing.T) {
 		Type:        "post_mention",
 		Actor:       model.NotificationActor{Username: "bob"},
 		PostContent: "hey @you\ncheck this out",
-	})
+	}, time.UTC)
 	want := "@bob mentioned you in a post. — hey @you check this out"
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
@@ -1758,7 +1759,7 @@ func TestNotifToastText_ActorlessSystem(t *testing.T) {
 	got := NotifToastText(model.Notification{
 		Type: "post_cooldown", Actor: model.NotificationActor{Username: "system"},
 		Reason: "You can only post once per 10 minutes.",
-	})
+	}, time.UTC)
 	// No leading "@", summary then the reason preview.
 	if strings.HasPrefix(got, "@") {
 		t.Errorf("actorless notification should not start with @: %q", got)
@@ -1776,5 +1777,96 @@ func TestNotifPreview_TruncatesToMax(t *testing.T) {
 	}
 	if !strings.HasSuffix(got, "…") {
 		t.Errorf("want ellipsis suffix: %q", got)
+	}
+}
+
+// --- event notifications ---
+
+func TestNotifSummary_EventTypes(t *testing.T) {
+	berlin := time.FixedZone("CET", 3600)
+	start := time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC)
+	actor := model.NotificationActor{ID: "u1", Username: "castle"}
+	cases := []struct {
+		name, typ, title string
+		start            time.Time
+		actor            model.NotificationActor
+		loc              *time.Location
+		want             string
+	}{
+		{"starting", "event_starting", "Movie night", time.Time{}, actor, time.UTC, "started Movie night."},
+		{"starting no title", "event_starting", "", time.Time{}, actor, time.UTC, "started an event."},
+		{"starting no actor", "event_starting", "Movie night", time.Time{}, model.NotificationActor{}, time.UTC, "Movie night started."},
+		{"attending", "event_attending", "Movie night", time.Time{}, actor, time.UTC, "is attending Movie night."},
+		{"attending no title", "event_attending", "", time.Time{}, actor, time.UTC, "is attending an event."},
+		{"rescheduled with start", "event_rescheduled", "Movie night", start, actor, berlin, "moved Movie night to Thu 24 Dec 19:00 UTC+1."},
+		{"rescheduled utc", "event_rescheduled", "Movie night", start, actor, time.UTC, "moved Movie night to Thu 24 Dec 18:00 UTC."},
+		{"rescheduled no start", "event_rescheduled", "Movie night", time.Time{}, actor, time.UTC, "moved Movie night."},
+		{"rescheduled no title", "event_rescheduled", "", time.Time{}, actor, time.UTC, "moved an event."},
+		{"rescheduled system actor", "event_rescheduled", "Movie night", start, model.NotificationActor{Username: "system"}, time.UTC, "Movie night was moved to Thu 24 Dec 18:00 UTC."},
+		{"cancelled", "event_cancelled", "Movie night", time.Time{}, actor, time.UTC, "cancelled Movie night."},
+		{"cancelled no title", "event_cancelled", "", time.Time{}, actor, time.UTC, "cancelled an event."},
+		{"cancelled no actor", "event_cancelled", "", time.Time{}, model.NotificationActor{}, time.UTC, "an event was cancelled."},
+	}
+	for _, c := range cases {
+		n := model.Notification{Type: c.typ, Actor: c.actor, EventTitle: c.title, EventStartAt: c.start}
+		if got := notifSummary(n, c.loc); got != c.want {
+			t.Errorf("%s: notifSummary = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestNotifIcon_EventTypes(t *testing.T) {
+	for _, typ := range []string{"event_starting", "event_attending", "event_rescheduled", "event_cancelled"} {
+		if got := notifIcon(model.Notification{Type: typ, Read: true}); !strings.Contains(got, "◷") {
+			t.Errorf("notifIcon(%s) = %q, want ◷", typ, got)
+		}
+	}
+}
+
+func TestNotifCategories_Events(t *testing.T) {
+	var events []string
+	for _, c := range notifCategories {
+		if c.label == "events" {
+			events = c.types
+		}
+	}
+	want := []string{"event_starting", "event_attending", "event_rescheduled", "event_cancelled"}
+	if strings.Join(events, ",") != strings.Join(want, ",") {
+		t.Errorf("events category types = %v, want %v", events, want)
+	}
+}
+
+func TestNotifs_Enter_EventWithTargetID_EmitsShowPost(t *testing.T) {
+	n := makeNotif("n1", "event_starting", "p1", false)
+	n.PostSlug, n.PostAuthorUsername = "movie-night", "castle"
+	_, msg := runKey(initNotifs([]model.Notification{n}), "enter")
+	sp, ok := msg.(ShowNotificationPostMsg)
+	if !ok {
+		t.Fatalf("expected ShowNotificationPostMsg, got %T", msg)
+	}
+	if sp.PostID != "p1" {
+		t.Errorf("PostID = %q, want p1", sp.PostID)
+	}
+}
+
+func TestNotifs_Enter_EventWithoutTargetID_EmitsSlug(t *testing.T) {
+	n := makeNotif("n1", "event_cancelled", "", false)
+	n.PostSlug, n.PostAuthorUsername = "movie-night", "castle"
+	_, msg := runKey(initNotifs([]model.Notification{n}), "enter")
+	sp, ok := msg.(ShowNotificationPostMsg)
+	if !ok {
+		t.Fatalf("expected ShowNotificationPostMsg, got %T", msg)
+	}
+	if sp.PostID != "" || sp.PostSlug != "movie-night" || sp.AuthorUsername != "castle" {
+		t.Errorf("got %+v, want empty PostID with slug movie-night by castle", sp)
+	}
+}
+
+func TestNotifs_Enter_EventWithoutTargetOrSlug_DoesNothing(t *testing.T) {
+	n := makeNotif("n1", "event_cancelled", "", false)
+	n.PostAuthorUsername = "castle"
+	_, msg := runKey(initNotifs([]model.Notification{n}), "enter")
+	if msg != nil {
+		t.Errorf("expected no message, got %T", msg)
 	}
 }
