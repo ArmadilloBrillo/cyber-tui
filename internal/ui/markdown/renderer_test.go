@@ -938,3 +938,17 @@ func TestRender_BulletInsideBoldStaysBold(t *testing.T) {
 	}
 }
 
+func TestRender_NbspParagraphsCollapse(t *testing.T) {
+	// The website's editor saves blank lines as "&nbsp;" (or U+00A0)
+	// paragraphs and its renderer drops them; the TUI must match, leaving
+	// one blank line between the items.
+	for _, sep := range []string{"\n\n \n\n", "\n\n&nbsp;\n\n", "\n\n  \t\n\n"} {
+		lines := strings.Split(strip(Render("**• one**"+sep+"**• two**", 40)), "\n")
+		if len(lines) != 3 || strings.TrimSpace(lines[1]) != "" {
+			t.Errorf("sep %q: got %d lines %q, want item, blank, item", sep, len(lines), lines)
+		}
+	}
+	if got := strip(Render("a b", 40)); !strings.Contains(got, "a b") {
+		t.Errorf("a non-breaking space inside text must stay: %q", got)
+	}
+}

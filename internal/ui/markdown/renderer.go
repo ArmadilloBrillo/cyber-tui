@@ -171,12 +171,24 @@ func eligibleImageParagraphs(doc *ast.Document) (targets []ast.Node, urls []stri
 	return targets, urls
 }
 
+// nbspOnlyLine and extraBlankLines mirror the website's renderMarkdown: its
+// editor saves a blank paragraph as "&nbsp;" so it survives the markdown
+// round trip, and the website empties such lines and collapses the blank
+// run before parsing. Without this a post typed with blank lines between
+// items shows three blank lines per gap in the TUI.
+var (
+	nbspOnlyLine    = regexp.MustCompile(`(?m)^[ \t]*\x{00A0}[ \t]*$`)
+	extraBlankLines = regexp.MustCompile(`\n{3,}`)
+)
+
 // preprocessMarkdown applies Render's/RenderLocatingImage's shared
-// preprocessing (HTML-entity unescaping, control-char stripping, Unicode
-// normalization, ambiguous-rune stripping, width default) and reports
-// whether the result is empty (nothing to render).
+// preprocessing (HTML-entity unescaping, blank-paragraph removal,
+// control-char stripping, Unicode normalization, ambiguous-rune stripping,
+// width default) and reports whether the result is empty (nothing to render).
 func preprocessMarkdown(content string, width int) (src []byte, resolvedWidth int, empty bool) {
-	content = html.UnescapeString(content)
+	content = html.UnescapeString(content) // "&nbsp;" becomes U+00A0 here
+	content = nbspOnlyLine.ReplaceAllString(content, "")
+	content = extraBlankLines.ReplaceAllString(content, "\n\n")
 	content = sanitize.Strip(content)
 	content = norm.NFC.String(content)
 	content = stripAmbiguousRunes(content)
