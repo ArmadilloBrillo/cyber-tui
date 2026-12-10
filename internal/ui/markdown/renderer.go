@@ -701,16 +701,19 @@ func (r *renderer) rawTextNode(node ast.Node) string {
 	return sb.String()
 }
 
-// typographicPunct is the set of EAW=A (ambiguous-width) characters that are
-// consistently measured as 1 column in modern Western terminals and must not
-// be replaced with spaces.
-var typographicPunct = map[rune]bool{
+// KeepAmbiguousRunes are EAW=A (ambiguous-width) characters that modern
+// Western terminals draw 1 column wide, so they are kept instead of being
+// replaced with a space. Used both when rendering (stripAmbiguousRunes) and
+// when typing into a compose box (screens.filterAmbiguousKeyMsg). To allow
+// another character, add it here.
+var KeepAmbiguousRunes = map[rune]bool{
 	'\u2018': true, // ‘  LEFT SINGLE QUOTATION MARK
 	'\u2019': true, // ’  RIGHT SINGLE QUOTATION MARK / apostrophe
 	'\u201C': true, // “  LEFT DOUBLE QUOTATION MARK
 	'\u201D': true, // ”  RIGHT DOUBLE QUOTATION MARK
 	'\u2013': true, // –  EN DASH
 	'\u2014': true, // —  EM DASH
+	'\u2022': true, // •  BULLET (typed bullet lists, often inside **bold**)
 	'\u2026': true, // …  HORIZONTAL ELLIPSIS
 }
 
@@ -741,8 +744,8 @@ func stripAmbiguousRunes(s string) string {
 			// measured column count.
 			b.WriteRune(' ')
 		case runewidth.IsAmbiguousWidth(r) && !unicode.IsLetter(r):
-			if typographicPunct[r] {
-				b.WriteRune(r) // common typographic punct — 1 column in Western terminals
+			if KeepAmbiguousRunes[r] {
+				b.WriteRune(r) // see KeepAmbiguousRunes
 			} else {
 				b.WriteRune(' ') // ambiguous EAW=A non-letter symbol — normalise to space to avoid CJK layout overflow
 			}

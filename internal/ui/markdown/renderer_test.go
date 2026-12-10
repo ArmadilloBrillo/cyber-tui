@@ -918,3 +918,23 @@ func TestRender_NoLeadingOrTrailingBlankLines(t *testing.T) {
 		t.Errorf("unexpected leading/trailing newline in %q", out)
 	}
 }
+
+func TestRender_BulletInsideBoldStaysBold(t *testing.T) {
+	// Regression: a post of typed "**• item**" paragraphs rendered with
+	// literal ** because • was replaced by a space, and "** item**" is not
+	// valid strong emphasis.
+	raw := Render("**• Woolworths**\n\n \n\n**• Australia Post**", 60)
+	plain := strip(raw)
+	if strings.Contains(plain, "**") {
+		t.Errorf("** should be consumed as bold markers: %q", plain)
+	}
+	for _, want := range []string{"• Woolworths", "• Australia Post"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("missing %q in %q", want, plain)
+		}
+	}
+	if !strings.Contains(raw, "\x1b[1;") {
+		t.Errorf("items should render bold: %q", raw)
+	}
+}
+
