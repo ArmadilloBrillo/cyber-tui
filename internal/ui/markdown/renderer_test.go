@@ -918,3 +918,37 @@ func TestRender_NoLeadingOrTrailingBlankLines(t *testing.T) {
 		t.Errorf("unexpected leading/trailing newline in %q", out)
 	}
 }
+
+func TestRender_BulletInsideBoldStaysBold(t *testing.T) {
+	// Regression: a post of typed "**• item**" paragraphs rendered with
+	// literal ** because • was replaced by a space, and "** item**" is not
+	// valid strong emphasis.
+	raw := Render("**• Woolworths**\n\n \n\n**• Australia Post**", 60)
+	plain := strip(raw)
+	if strings.Contains(plain, "**") {
+		t.Errorf("** should be consumed as bold markers: %q", plain)
+	}
+	for _, want := range []string{"• Woolworths", "• Australia Post"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("missing %q in %q", want, plain)
+		}
+	}
+	if !strings.Contains(raw, "\x1b[1;") {
+		t.Errorf("items should render bold: %q", raw)
+	}
+}
+
+func TestRender_NbspParagraphsCollapse(t *testing.T) {
+	// The website's editor saves blank lines as "&nbsp;" (or U+00A0)
+	// paragraphs and its renderer drops them; the TUI must match, leaving
+	// one blank line between the items.
+	for _, sep := range []string{"\n\n \n\n", "\n\n&nbsp;\n\n", "\n\n  \t\n\n"} {
+		lines := strings.Split(strip(Render("**• one**"+sep+"**• two**", 40)), "\n")
+		if len(lines) != 3 || strings.TrimSpace(lines[1]) != "" {
+			t.Errorf("sep %q: got %d lines %q, want item, blank, item", sep, len(lines), lines)
+		}
+	}
+	if got := strip(Render("a b", 40)); !strings.Contains(got, "a b") {
+		t.Errorf("a non-breaking space inside text must stay: %q", got)
+	}
+}

@@ -171,12 +171,24 @@ func eligibleImageParagraphs(doc *ast.Document) (targets []ast.Node, urls []stri
 	return targets, urls
 }
 
+// nbspOnlyLine and extraBlankLines mirror the website's renderMarkdown: its
+// editor saves a blank paragraph as "&nbsp;" so it survives the markdown
+// round trip, and the website empties such lines and collapses the blank
+// run before parsing. Without this a post typed with blank lines between
+// items shows three blank lines per gap in the TUI.
+var (
+	nbspOnlyLine    = regexp.MustCompile(`(?m)^[ \t]*\x{00A0}[ \t]*$`)
+	extraBlankLines = regexp.MustCompile(`\n{3,}`)
+)
+
 // preprocessMarkdown applies Render's/RenderLocatingImage's shared
-// preprocessing (HTML-entity unescaping, control-char stripping, Unicode
-// normalization, ambiguous-rune stripping, width default) and reports
-// whether the result is empty (nothing to render).
+// preprocessing (HTML-entity unescaping, blank-paragraph removal,
+// control-char stripping, Unicode normalization, ambiguous-rune stripping,
+// width default) and reports whether the result is empty (nothing to render).
 func preprocessMarkdown(content string, width int) (src []byte, resolvedWidth int, empty bool) {
-	content = html.UnescapeString(content)
+	content = html.UnescapeString(content) // "&nbsp;" becomes U+00A0 here
+	content = nbspOnlyLine.ReplaceAllString(content, "")
+	content = extraBlankLines.ReplaceAllString(content, "\n\n")
 	content = sanitize.Strip(content)
 	content = norm.NFC.String(content)
 	content = stripAmbiguousRunes(content)
@@ -701,16 +713,19 @@ func (r *renderer) rawTextNode(node ast.Node) string {
 	return sb.String()
 }
 
-// typographicPunct is the set of EAW=A (ambiguous-width) characters that are
-// consistently measured as 1 column in modern Western terminals and must not
-// be replaced with spaces.
-var typographicPunct = map[rune]bool{
+// KeepAmbiguousRunes are EAW=A (ambiguous-width) characters that modern
+// Western terminals draw 1 column wide, so they are kept instead of being
+// replaced with a space. Used both when rendering (stripAmbiguousRunes) and
+// when typing into a compose box (screens.filterAmbiguousKeyMsg). To allow
+// another character, add it here.
+var KeepAmbiguousRunes = map[rune]bool{
 	'\u2018': true, // ‘  LEFT SINGLE QUOTATION MARK
 	'\u2019': true, // ’  RIGHT SINGLE QUOTATION MARK / apostrophe
 	'\u201C': true, // “  LEFT DOUBLE QUOTATION MARK
 	'\u201D': true, // ”  RIGHT DOUBLE QUOTATION MARK
 	'\u2013': true, // –  EN DASH
 	'\u2014': true, // —  EM DASH
+	'\u2022': true, // •  BULLET (typed bullet lists, often inside **bold**)
 	'\u2026': true, // …  HORIZONTAL ELLIPSIS
 }
 
@@ -741,8 +756,8 @@ func stripAmbiguousRunes(s string) string {
 			// measured column count.
 			b.WriteRune(' ')
 		case runewidth.IsAmbiguousWidth(r) && !unicode.IsLetter(r):
-			if typographicPunct[r] {
-				b.WriteRune(r) // common typographic punct — 1 column in Western terminals
+			if KeepAmbiguousRunes[r] {
+				b.WriteRune(r) // see KeepAmbiguousRunes
 			} else {
 				b.WriteRune(' ') // ambiguous EAW=A non-letter symbol — normalise to space to avoid CJK layout overflow
 			}
