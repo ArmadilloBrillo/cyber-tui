@@ -1538,9 +1538,6 @@ func (m CMailModel) updateCMailBrowsingKey(msg tea.KeyMsg) (CMailModel, tea.Cmd)
 		m.viewport.GotoBottom()
 		return m, nil
 	case "up":
-		if curPos == 0 {
-			return m.maybeLoadOlderConvMessages()
-		}
 		newPos, newOffset := pageNav(-1, m.viewport.Height, 0,
 			selOffsets(m.msgOffsets, sel), selHeights(m.msgHeights, sel), curPos, m.viewport.YOffset)
 		if newPos < 0 {
@@ -1567,11 +1564,8 @@ func (m CMailModel) updateCMailBrowsingKey(msg tea.KeyMsg) (CMailModel, tea.Cmd)
 		m.viewport.SetYOffset(newOffset)
 		return m.refreshMessages(), nil
 	case "pgup":
-		if curPos == 0 {
-			return m.maybeLoadOlderConvMessages()
-		}
 		newPos, newOffset := curPos, m.viewport.YOffset
-		for i := 0; i < m.viewport.Height && newPos > 0; i++ {
+		for i := 0; i < m.viewport.Height && (newPos > 0 || newOffset > 0); i++ {
 			newPos, newOffset = pageNav(-1, m.viewport.Height, 0,
 				selOffsets(m.msgOffsets, sel), selHeights(m.msgHeights, sel), newPos, newOffset)
 		}

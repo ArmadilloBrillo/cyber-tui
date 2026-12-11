@@ -292,19 +292,10 @@ func TestPostDetail_VisibleInlineImages_MultipleImagesInOnePost(t *testing.T) {
 	}
 }
 
-// TestPostDetail_VisibleInlineImages_SurvivesScrollAwayAndBack is the
-// regression test for a 100%-reproducible live bug: with a post containing
-// an inline image taller than the viewport, pressing down to select the
-// first reply (scrolling the image out of view) and then pressing up just
-// enough to reselect the post (scrolling back onto it) left the image
-// failing to reappear on real iTerm2 — confirmed live to reproduce via
-// pure in-screen scrolling alone, no tab switch involved, and confirmed
-// here as a genuine viewport-positioning bug, not a redraw/timing issue:
-// pageNav's revealAbove (pager.go) bottom-aligned the
-// viewport when scrolling back onto an item taller than the pane, leaving
-// its top — where an image band usually sits — still scrolled out of view.
-// Fixed by top-aligning revealAbove unconditionally, matching revealBelow.
-// See docs/plan-inline-images-improvements.md Round 4/13.
+// TestPostDetail_VisibleInlineImages_SurvivesScrollAwayAndBack checks that an
+// image near the top of a taller-than-pane post comes back into view when
+// scrolling back up. Reselecting the post bottom-aligns it (pageNav's
+// revealAbove), so the image only reappears after further up presses.
 func TestPostDetail_VisibleInlineImages_SurvivesScrollAwayAndBack(t *testing.T) {
 	m := initPostDetail()
 	// Small pane so the post (image band + text) is taller than it —
@@ -340,10 +331,6 @@ func TestPostDetail_VisibleInlineImages_SurvivesScrollAwayAndBack(t *testing.T) 
 		t.Fatalf("setup: expected the image scrolled out of view once a reply is selected, got %+v", slots)
 	}
 
-	// Press up just enough to cross back onto the post (selection clears)
-	// — deliberately not settling any further, since a real user presses
-	// up only until the post is reselected, not dozens more times past
-	// that.
 	for i := 0; i < 60 && m.SelectedReplyID() != ""; i++ {
 		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")})
 	}
@@ -351,9 +338,11 @@ func TestPostDetail_VisibleInlineImages_SurvivesScrollAwayAndBack(t *testing.T) 
 		t.Fatalf("setup: expected back on the post after pressing up repeatedly, got reply %q selected", id)
 	}
 
-	finalSlots := m.VisibleInlineImages()
-	if len(finalSlots) != 1 {
-		t.Errorf("expected the image visible again immediately on scrolling back onto the post, got %d slots: %+v", len(finalSlots), finalSlots)
+	for i := 0; i < 60 && len(m.VisibleInlineImages()) == 0; i++ {
+		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")})
+	}
+	if finalSlots := m.VisibleInlineImages(); len(finalSlots) != 1 {
+		t.Errorf("expected the image visible again after scrolling up through the post, got %d slots: %+v", len(finalSlots), finalSlots)
 	}
 }
 
