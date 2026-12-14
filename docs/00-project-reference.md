@@ -610,7 +610,12 @@ Feed entries with an audio attachment (`GET /v1/posts?audio=1`, or
 `genre=<genre>`), tab `jukebox` between `circ` and `journal`, reached via
 `g k` or cycling. `f` opens an app-level genre prompt; pages carry their
 genre and stale ones are dropped. Hideable from Settings ("show jukebox
-tab"). See `docs/63-jukebox.md`.
+tab"). Entries render as track cards (`renderJukeboxCard`): cover, title,
+artist and a meta line, no post content. `jukeboxCover` picks the
+attachment's `cover`, else the YouTube thumbnail, else the built-in note;
+cover slots set `InlineImageSlot.Cover` (scale up to fill, note
+placeholder on failure). No covers on Sixel without a known cell size
+(`SharedConfigMsg.ImageSizeUncertain`). See `docs/63-jukebox.md`.
 
 Key types: `JukeboxModel`, `LoadJukeboxMsg`, `LoadMoreJukeboxMsg`, `OpenGenrePromptMsg`  
 Key methods: `SetFetching(genre)`, `SetPosts(genre, posts, cursor)`, `AppendPosts(genre, posts, cursor)`, `NeedsMore()`, `LoadMoreIfShort()`, `SelectedPostID()`, `GetFocusedURLs()`, `VisibleInlineImages()`
@@ -754,7 +759,7 @@ Fetches and displays images in the terminal using native graphics protocols (Kit
 
 **Encoders** (one file per protocol — `kitty.go`, `iterm2.go`, `sixel.go`): each takes `(img image.Image, maxCols, maxRows, cellPxW, cellPxH int, ..., allowUpscale bool)` and returns the ready-to-write escape sequence plus the computed display size in terminal columns/rows. `allowUpscale=false` (inline thumbnails) never upscales beyond the image's natural pixel size; `allowUpscale=true` (fullscreen modal only) lets the result exceed native size, resampled up via the same bilinear `downscaleToBox`. `cellPxW`/`cellPxH` (from `TerminalCellPixelSize`, run through `EffectiveCellPx` — `<= 0` falls back to an assumed 10×20px cell) matter most for iTerm2 — its `preserveAspectRatio=1` letterboxes against the terminal's real font metrics, so a wrong guess leaves visible blank space; Kitty instead stretches to exactly fill the given box, so a wrong guess there only mildly distorts. `EncodeKitty` additionally takes `placementID`: `0` for the fullscreen modal's anonymous mode (self-heals via a blunt `a=d,d=A` delete-all), non-zero for inline rendering's named placements (never blunt-deletes — see `DeleteKittyPlacement`, which targets exactly one placement). `EncodeSixel` has no terminal-side scale-to-fit, so it downscales/upscales in pixel space itself before encoding (256 colors, hardcoded — true for essentially every Sixel-capable terminal in practice).
 
-**Fetching** (`fetch.go`, `frames.go`): `Fetch(ctx, url) (image.Image, error)` and `FetchGIF(ctx, url) (*gif.GIF, error)` (PNG/JPEG/WebP/GIF), capped at 10 MiB response body and ~52 megapixels declared dimensions before decode (matching the API/RTDB client's response cap and guarding against a small file claiming huge dimensions). `GIFFrames(g) (frames, delays)` composites each frame into its own full-canvas RGBA image for the fullscreen modal's animation, bounded at 512 frames and 64M combined frame×width×height pixels.
+**Fetching** (`fetch.go`, `frames.go`, `builtin.go`): `Fetch(ctx, url) (image.Image, error)` and `FetchGIF(ctx, url) (*gif.GIF, error)` (PNG/JPEG/WebP/GIF), capped at 10 MiB response body and ~52 megapixels declared dimensions before decode (matching the API/RTDB client's response cap and guarding against a small file claiming huge dimensions). `GIFFrames(g) (frames, delays)` composites each frame into its own full-canvas RGBA image for the fullscreen modal's animation, bounded at 512 frames and 64M combined frame×width×height pixels. A status other than 200 returns `*HTTPStatusError{Code, Status}`. URLs starting `badge:` go to `FetchBadgeIcon`; URLs starting `builtin:` (`MusicNoteURL`, `MusicNoteGoneURL`) are drawn locally from SVG (Jukebox cover placeholders, 320x180).
 
 **Cell geometry** (`cellsize_unix.go` real impl via `TIOCGWINSZ`, `cellsize_windows.go` stub always returning `ok=false`): `TerminalCellPixelSize(fd int) (cellW, cellH int, ok bool)` — real terminal cell pixel size when available, used by all three encoders' `cellPxW`/`cellPxH` fallback logic above. `NativeCellBox(imgWidth, imgHeight, cellPxW, cellPxH int) (cols, rows int)` — the image's own 1:1-pixel size in cells (ceiling-divided per axis), used by the modal's scale math below.
 
@@ -1139,7 +1144,7 @@ Listed from `go.mod`. Only direct dependencies:
 | `github.com/charmbracelet/wish` | v1.4.7 | SSH server middleware wrapping Bubble Tea |
 | `github.com/mattn/go-sixel` | v0.0.12 | Sixel graphics protocol encoding (`internal/ui/imgview`) |
 | `github.com/muesli/cancelreader` | v0.2.2 | Cancelable stdin reads for the Sixel DA1 capability probe (`imgview.ProbeSixel`) |
-| `github.com/srwiley/oksvg` | v0.0.0-20221011165216-be6e8873101c | SVG parsing for badge icons (`imgview.FetchBadgeIcon`) — see `docs/48-badge-icons.md` |
+| `github.com/srwiley/oksvg` | v0.0.0-20221011165216-be6e8873101c | SVG parsing for badge icons (`imgview.FetchBadgeIcon`) and the built-in music note images (`imgview/builtin.go`) — see `docs/48-badge-icons.md` |
 | `github.com/srwiley/rasterx` | v0.0.0-20220730225603-2ab79fcdd4ef | SVG rasterization paired with oksvg above |
 | `golang.org/x/image` | v0.44.0 | WebP decoding and image scaling (`internal/ui/imgview`) |
 | `golang.org/x/term` | v0.44.0 | Raw terminal mode for the Sixel DA1 probe |

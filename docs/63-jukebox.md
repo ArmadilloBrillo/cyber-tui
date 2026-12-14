@@ -26,6 +26,79 @@ covered every tab. The code stays and can be switched back on.
 
 ---
 
+## Track cards
+
+Each entry renders as a track card, like the website's Jukebox: the track,
+not the post. The post body, post title, topics, badges and date are left
+out; `enter` opens the full post in post detail, where you can reply.
+
+```
+╭──────────────────────────────────────────────────╮
+│ [cover, 6 rows]            Merry Christmas (I    │
+│                            Don't Wanna Fight…    │
+│                            Ramones               │
+│                                                  │
+│                            punk · from @hal · 3 ↩│
+│                                                  │
+╰──────────────────────────────────────────────────╯
+```
+
+- Text: the track title (up to 2 lines, then `…`), the artist, and a meta
+  line `<genre> · from @<author> · <n> ↩` (replies omitted at 0, `[nsfw]`
+  in front for NSFW posts). A revealed content warning adds its `CW:` label
+  above the title.
+- The card uses the first audio attachment. A post without one (the API
+  filters on audio, so this should not happen) renders as one line: the
+  post title or the first line of its content.
+- A content warning that is not revealed shows the `CW:` label and the
+  hidden bar instead of the track, and no cover is fetched.
+
+### Cover
+
+`jukeboxCover` follows the website's `coverFor`:
+
+1. the attachment's `cover` (set on `latex` tracks);
+2. else the YouTube thumbnail `https://img.youtube.com/vi/<id>/mqdefault.jpg`
+   (320x180). `music.youtube.com` links are rewritten to `www.youtube.com`
+   here only, not in `youtube.ExtractVideoID`, which also gates `/song`. The
+   video ID must match `[A-Za-z0-9_-]{11}`;
+3. else a built-in music note (`builtin:music-note`), drawn locally.
+
+A cover that fails to load draws a placeholder instead of leaving the
+column blank:
+
+| Failure | Shows | Retried |
+|---|---|---|
+| Server answers 404 (video removed) | Note with a red diagonal strike (`builtin:music-note-gone`) | No |
+| Network error, timeout, other status | Plain note | After the 60 s inline image cooldown; the real cover replaces the note |
+
+Both notes go through dithering and the image colour settings like any
+cover. Covers are scaled up to fill their box, unlike other inline
+thumbnails. Both behaviours come from `InlineImageSlot.Cover`.
+
+### Card size and when covers are drawn
+
+| Situation | Card |
+|---|---|
+| Images on, Kitty or iTerm2 | Cover column, 6 rows inside |
+| Images on, Sixel with a reported cell size | Cover column, 6 rows inside |
+| Images on, Sixel without a reported cell size | Text-art note in the cover column, 6 rows inside, nothing fetched |
+| Images off, no graphics protocol, SSH session, or narrower than 60 columns | Text only, 3 to 5 lines |
+
+Covers are only drawn where their size is exact: Kitty and iTerm2 fit the
+image into cells, and Sixel draws real pixels from the cell size the
+terminal reports (`imgview.TerminalCellPixelSize`). Without that size the
+encoder guesses 10x20 px and a cover could spill past its box, so the
+Jukebox draws none (`SharedConfigMsg.ImageSizeUncertain`). Because of that,
+cards need no spare rows below the cover, unlike feed images.
+
+The cover column is 27 columns plus a 2-column gap. A 16:9 cover 6 rows tall
+needs about 20 columns on Konsole (cells about 1.9:1) and 24 on Ghostty
+(about 2.2:1); 27 reaches 6 rows on cells up to 2.4:1. On squarer cells the
+cover is narrower and leaves blank columns before the text.
+
+---
+
 ## Controls
 
 | Key | Action |
@@ -64,6 +137,9 @@ covered every tab. The code stays and can be switched back on.
 
 | Step | Code |
 |---|---|
+| Card | `renderJukeboxCard(post, selected, width, coverMode, revealCW)` in `internal/ui/screens/jukebox.go` |
+| Cover URL | `jukeboxCover(attachment)` |
+| Cover fetch and placeholders | `App.fetchInlineImageCmd` (`internal/ui/app.go`), `imgview.HTTPStatusError`, built-in images in `internal/ui/imgview/builtin.go` |
 | First load / refresh / genre change | `LoadJukeboxMsg` -> `loadJukeboxCmd` -> `jukeboxLoadedMsg{genre}` -> `JukeboxModel.SetPosts` |
 | Next page | `LoadMoreJukeboxMsg` -> `loadJukeboxPageCmd` -> `jukeboxPageMsg{genre}` -> `AppendPosts` |
 | Genre prompt | `f` -> `OpenGenrePromptMsg` -> `handleGenrePromptKey` -> `SetFetching(genre)` + `loadJukeboxCmd` |
@@ -78,6 +154,8 @@ covered every tab. The code stays and can be switched back on.
   typed.
 - Opening `cyberspace.online/jukebox` links in the tab (`routeURL`); they
   open in the browser.
+- Track covers in the feed and post detail; they still show the one-line
+  `[AUDIO]` entry.
 - The tab bar does not truncate. With Jukebox it renders about 142 columns
   (about 131 before), so on narrower terminals the right end is cut off.
   This predates the Jukebox tab.

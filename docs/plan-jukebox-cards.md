@@ -3,6 +3,23 @@
 Branch: `feature/jukebox-cards`, stacked on `feature/api-v0.9.7` (not yet
 merged into `dev`; it holds the Jukebox tab this builds on).
 
+## Status
+
+All phases done (2026-12-14). Changes from the plan after the live check
+in Ghostty (Kitty) and Konsole (Sixel):
+
+- Cards are 6 rows inside, not 8, and the cover column is 27 wide with no
+  sixel margin. Covers are drawn only where their size is exact; Sixel
+  without a reported cell size gets a text-art note instead.
+- Covers scale up to fill their box: YouTube's 320x180 thumbnail filled
+  only about 15x3 cells in Ghostty on a HiDPI screen.
+- The slot flag is `InlineImageSlot.Cover` (scale up and note placeholder),
+  not a separate `NoteOnFail`.
+- The Jukebox no longer receives bookmark, watch or time settings; the card
+  does not show them.
+
+Final description: `docs/63-jukebox.md`.
+
 ## Goal
 
 Render Jukebox entries like the website's Jukebox cards: only the track, not
