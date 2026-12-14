@@ -286,7 +286,7 @@ func (m JukeboxModel) buildContent() (string, []int, [][]postImageSlot) {
 	var out strings.Builder
 	for i, p := range visible {
 		offsets[i] = currentLine
-		rendered, imgSlots := renderJukeboxCard(p, i == m.index, m.width, m.coverMode(), m.revealCW)
+		rendered, imgSlots := renderJukeboxCard(p, i == m.index, m.width, coverModeFor(m.inlineImagesEnabled, m.imageSizeUncertain), m.revealCW)
 		postImages[i] = imgSlots
 		out.WriteString(rendered + sep)
 		currentLine += lipgloss.Height(rendered) + lineInc - 1
@@ -308,7 +308,7 @@ func (m JukeboxModel) ensureSelectedVisible() JukeboxModel {
 	if !m.ready || m.index >= len(visible) || m.index >= len(m.itemOffsets) {
 		return m
 	}
-	rendered, _ := renderJukeboxCard(visible[m.index], false, m.width, m.coverMode(), m.revealCW)
+	rendered, _ := renderJukeboxCard(visible[m.index], false, m.width, coverModeFor(m.inlineImagesEnabled, m.imageSizeUncertain), m.revealCW)
 	itemStart := m.itemOffsets[m.index]
 	itemHeight := lipgloss.Height(rendered)
 	itemEnd := itemStart + itemHeight - 1
@@ -359,19 +359,9 @@ func (m JukeboxModel) VisibleInlineImages() []InlineImageSlot {
 			continue
 		}
 		for j, img := range m.postImages[i] {
-			abs := m.itemOffsets[i] + img.Line
-			if abs < top || abs+jukeboxCoverRows > bottom {
-				continue
+			if s, ok := visibleSlot(img, j, m.itemOffsets[i]+img.Line, top, bottom, 0, m.width, "jukebox:"+p.ID); ok {
+				slots = append(slots, s)
 			}
-			slots = append(slots, InlineImageSlot{
-				URL:       img.URL,
-				Row:       abs - top,
-				ColIndent: 2,
-				MaxCols:   jukeboxCoverCols,
-				MaxRows:   jukeboxCoverRows,
-				Key:       fmt.Sprintf("jukebox:%s:%d", p.ID, j),
-				Cover:     true,
-			})
 		}
 	}
 	return slots
@@ -408,11 +398,11 @@ const (
 	coverText                   // text-art note: images on, but their size is uncertain
 )
 
-func (m JukeboxModel) coverMode() coverMode {
+func coverModeFor(imagesEnabled, sizeUncertain bool) coverMode {
 	switch {
-	case !m.inlineImagesEnabled:
+	case !imagesEnabled:
 		return coverNone
-	case m.imageSizeUncertain:
+	case sizeUncertain:
 		return coverText
 	}
 	return coverImage
@@ -461,33 +451,21 @@ func renderJukeboxCard(p model.Post, selected bool, width int, mode coverMode, r
 		}
 		rows = []string{ansi.Truncate(label, inner, "…")}
 	default:
-		withCover := mode != coverNone && width >= jukeboxMinCoverWidth
-		textW := inner
-		if withCover {
-			textW = inner - jukeboxCoverCols - jukeboxCoverGap
-		}
+		textW, withCover := trackLayout(inner, mode)
 		if p.ContentWarning != "" {
 			rows = append(rows, cwLabel(ansi.Truncate(p.ContentWarning, textW-4, "…")))
 		}
-		rows = append(rows, jukeboxTitleLines(audio.Title, textW)...)
-		if line := jukeboxArtistLine(audio.Artist, audio.Genre, textW); line != "" {
-			rows = append(rows, line)
-		}
+		rows = append(rows, trackLines(audio, textW)...)
 		if withCover {
 			rows = append(rows, "")
 		}
 		rows = append(rows, jukeboxMetaLine(p, textW))
-		if withCover {
-			for len(rows) < jukeboxCoverRows {
-				rows = append(rows, "")
-			}
-			for i := range rows {
-				rows[i] = jukeboxCoverCell(mode, i) + rows[i]
-			}
-			if mode == coverImage {
-				slots = []postImageSlot{{URL: jukeboxCover(audio), Line: 1}}
-			}
+		var block string
+		block, slots = trackBlock(rows, withCover, mode, audio)
+		for i := range slots {
+			slots[i].Line++ // the card's top border
 		}
+		rows = []string{block}
 	}
 	style := theme.Border
 	if selected {
@@ -497,6 +475,46 @@ func renderJukeboxCard(p model.Post, selected bool, width int, mode coverMode, r
 		style = style.Width(width - 2)
 	}
 	return style.Render(strings.Join(rows, "\n")), slots
+}
+
+// trackLayout returns the width of a track block's text column inside inner
+// columns, and whether a cover column fits beside it.
+func trackLayout(inner int, mode coverMode) (textW int, withCover bool) {
+	if mode == coverNone || inner < jukeboxMinCoverWidth-4 {
+		return inner, false
+	}
+	return inner - jukeboxCoverCols - jukeboxCoverGap, true
+}
+
+// trackLines returns a track's title (up to two lines) and its
+// "Artist [genre]" line, when there is one.
+func trackLines(a model.Attachment, textW int) []string {
+	lines := jukeboxTitleLines(a.Title, textW)
+	if line := jukeboxArtistLine(a.Artist, a.Genre, textW); line != "" {
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// trackBlock lays text rows out as a track block. With a cover column the
+// block is exactly jukeboxCoverRows tall, every row padded with spaces (so
+// no TrimRight can shorten it), and the cover slot is on its first row
+// (block-local Line 0). Without one it is the text rows alone.
+func trackBlock(rows []string, withCover bool, mode coverMode, a model.Attachment) (string, []postImageSlot) {
+	if !withCover {
+		return strings.Join(rows, "\n"), nil
+	}
+	for len(rows) < jukeboxCoverRows {
+		rows = append(rows, "")
+	}
+	for i := range rows {
+		rows[i] = jukeboxCoverCell(mode, i) + rows[i]
+	}
+	var slots []postImageSlot
+	if mode == coverImage {
+		slots = []postImageSlot{{URL: jukeboxCover(a), Cover: true}}
+	}
+	return strings.Join(rows, "\n"), slots
 }
 
 // jukeboxCoverCell returns row i of the cover column plus the gap: blank

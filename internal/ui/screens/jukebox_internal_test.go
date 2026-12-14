@@ -73,3 +73,28 @@ func TestJukeboxArtistLine(t *testing.T) {
 		}
 	}
 }
+
+// Covers get their own size, band and key; body images keep the
+// full-width band with the encode margin.
+func TestVisibleSlot(t *testing.T) {
+	cover := postImageSlot{URL: "c", Cover: true}
+	got, ok := visibleSlot(cover, 0, 24, 5, 30, 3, 100, "reply:r1")
+	want := InlineImageSlot{URL: "c", Row: 19, ColIndent: 5, MaxCols: jukeboxCoverCols, MaxRows: jukeboxCoverRows, Key: "reply:r1:cover", Cover: true}
+	if !ok || got != want {
+		t.Errorf("cover slot = %#v, %v; want %#v", got, ok, want)
+	}
+
+	body := postImageSlot{URL: "b"}
+	if _, ok := visibleSlot(body, 1, 24, 5, 30, 0, 100, "post:p1"); ok {
+		t.Error("a body image needs inlineImageMaxRows rows below its first row")
+	}
+	got, ok = visibleSlot(body, 1, 22, 5, 30, 0, 100, "post:p1")
+	want = InlineImageSlot{URL: "b", Row: 17, ColIndent: 2, MaxCols: 96, MaxRows: inlineImageEncodeMaxRows, Key: "post:p1:1"}
+	if !ok || got != want {
+		t.Errorf("body slot = %#v, %v; want %#v", got, ok, want)
+	}
+
+	if _, ok := visibleSlot(cover, 0, 4, 5, 30, 0, 100, "post:p1"); ok {
+		t.Error("a slot starting above the viewport must not be drawn")
+	}
+}

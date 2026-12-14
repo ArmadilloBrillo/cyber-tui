@@ -1,6 +1,7 @@
 package screens
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/ragnar/cyber-tui/internal/model"
@@ -49,6 +50,35 @@ const inlineImageEncodeMaxRows = inlineImageMaxRows - 2
 type postImageSlot struct {
 	URL  string
 	Line int
+	// Cover marks a track cover (renderTrackBlock): a jukeboxCoverCols x
+	// jukeboxCoverRows box with no spare rows, instead of a full-width band.
+	Cover bool
+}
+
+// visibleSlot turns img, whose first row is at absolute viewport-content
+// row abs, into an InlineImageSlot when its whole band lies within
+// [top, bottom). indent is extra left indent (post detail replies) and
+// width the screen width. Keys are "<keyPrefix>:<n>" for body images and
+// "<keyPrefix>:cover" for a cover, so a cover never shares an index with a
+// body image (the feed shows one body image, post detail all of them).
+func visibleSlot(img postImageSlot, n, abs, top, bottom, indent, width int, keyPrefix string) (InlineImageSlot, bool) {
+	s := InlineImageSlot{
+		URL:       img.URL,
+		Row:       abs - top,
+		ColIndent: 2 + indent,
+		MaxCols:   width - 4 - indent,
+		MaxRows:   inlineImageEncodeMaxRows,
+		Key:       fmt.Sprintf("%s:%d", keyPrefix, n),
+	}
+	band := inlineImageMaxRows
+	if img.Cover {
+		s.MaxCols, s.MaxRows, s.Key, s.Cover = jukeboxCoverCols, jukeboxCoverRows, keyPrefix+":cover", true
+		band = jukeboxCoverRows
+	}
+	if abs < top || abs+band > bottom {
+		return InlineImageSlot{}, false
+	}
+	return s, true
 }
 
 // InlineImageSlot is a post/reply's inline image location in viewport

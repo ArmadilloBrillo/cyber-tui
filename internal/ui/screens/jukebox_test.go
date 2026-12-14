@@ -157,7 +157,7 @@ func TestJukebox_CoverSlot(t *testing.T) {
 		t.Fatalf("slots = %#v, want one cover", slots)
 	}
 	s := slots[0]
-	if s.URL != "https://img.youtube.com/vi/dQw4w9WgXcQ/mqdefault.jpg" || s.ColIndent != 2 || s.MaxCols != 27 || s.MaxRows != 6 || !s.Cover {
+	if s.URL != "https://img.youtube.com/vi/dQw4w9WgXcQ/mqdefault.jpg" || s.ColIndent != 2 || s.MaxCols != 27 || s.MaxRows != 6 || !s.Cover || s.Key != "jukebox:a1:cover" {
 		t.Errorf("slot = %#v, want the thumbnail at col 2, 27x6, Cover", s)
 	}
 }

@@ -122,7 +122,10 @@ type SearchModel struct {
 	// convention) when inlineImagesEnabled is true.
 	rowImages           [][]postImageSlot
 	inlineImagesEnabled bool
-	revealCW            bool // SharedConfigMsg.RevealContentWarnings
+	// imageSizeUncertain mirrors SharedConfigMsg.ImageSizeUncertain: track
+	// blocks then show a text-art note instead of a cover.
+	imageSizeUncertain bool
+	revealCW           bool // SharedConfigMsg.RevealContentWarnings
 }
 
 func NewSearchModel() SearchModel {
@@ -282,6 +285,7 @@ func (m SearchModel) Update(msg tea.Msg) (SearchModel, tea.Cmd) {
 		m.timeDisplayFormat = msg.Settings.TimeDisplayFormat
 		m.filterNSFW = msg.Settings.FilterNSFW
 		m.inlineImagesEnabled = msg.InlineImagesEnabled
+		m.imageSizeUncertain = msg.ImageSizeUncertain
 		m.revealCW = msg.RevealContentWarnings
 		if m.ready {
 			m = m.refreshContent()
@@ -777,18 +781,9 @@ func (m SearchModel) VisibleInlineImages() []InlineImageSlot {
 		}
 		p := m.postAt(row)
 		for j, img := range m.rowImages[i] {
-			abs := m.itemOffsets[i] + img.Line
-			if abs < top || abs+inlineImageMaxRows > bottom {
-				continue
+			if s, ok := visibleSlot(img, j, m.itemOffsets[i]+img.Line, top, bottom, 0, m.width, "searchpost:"+p.ID); ok {
+				slots = append(slots, s)
 			}
-			slots = append(slots, InlineImageSlot{
-				URL:       img.URL,
-				Row:       abs - top,
-				ColIndent: 2,
-				MaxCols:   m.width - 4,
-				MaxRows:   inlineImageEncodeMaxRows,
-				Key:       fmt.Sprintf("searchpost:%s:%d", p.ID, j),
-			})
 		}
 	}
 	return slots

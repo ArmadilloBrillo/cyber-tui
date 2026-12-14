@@ -112,8 +112,11 @@ type FeedModel struct {
 	// PostDetailModel's field of the same name. postImages is parallel to
 	// postOffsets/visiblePosts(); only ever populated when this is true.
 	inlineImagesEnabled bool
-	revealCW            bool // SharedConfigMsg.RevealContentWarnings
-	postImages          [][]postImageSlot
+	// imageSizeUncertain mirrors SharedConfigMsg.ImageSizeUncertain: track
+	// blocks then show a text-art note instead of a cover.
+	imageSizeUncertain bool
+	revealCW           bool // SharedConfigMsg.RevealContentWarnings
+	postImages         [][]postImageSlot
 
 	currentUsername        string // set after login; used to guard the delete key
 	currentUserIsSupporter bool   // set after login/profile load; edit requires supporter status
@@ -579,8 +582,9 @@ func (m FeedModel) Update(msg tea.Msg) (FeedModel, tea.Cmd) {
 		m.panel = m.panel.SetHardBreakKey(msg.HardBreakKey)
 		m.timeDisplayFormat = msg.Settings.TimeDisplayFormat
 		m.defaultPublicPost = msg.Settings.DefaultPublicPost
-		imagesChanged := msg.InlineImagesEnabled != m.inlineImagesEnabled
+		imagesChanged := msg.InlineImagesEnabled != m.inlineImagesEnabled || msg.ImageSizeUncertain != m.imageSizeUncertain
 		m.inlineImagesEnabled = msg.InlineImagesEnabled
+		m.imageSizeUncertain = msg.ImageSizeUncertain
 		m.revealCW = msg.RevealContentWarnings
 		m = m.SetRelaxed(msg.Relaxed)
 		m = m.SetLocation(msg.Loc)
@@ -1150,18 +1154,9 @@ func (m FeedModel) VisibleInlineImages() []InlineImageSlot {
 			continue
 		}
 		for j, img := range m.postImages[i] {
-			abs := m.postOffsets[i] + img.Line
-			if abs < top || abs+inlineImageMaxRows > bottom {
-				continue
+			if s, ok := visibleSlot(img, j, m.postOffsets[i]+img.Line, top, bottom, 0, m.width, "post:"+p.ID); ok {
+				slots = append(slots, s)
 			}
-			slots = append(slots, InlineImageSlot{
-				URL:       img.URL,
-				Row:       abs - top,
-				ColIndent: 2,
-				MaxCols:   m.width - 4,
-				MaxRows:   inlineImageEncodeMaxRows,
-				Key:       fmt.Sprintf("post:%s:%d", p.ID, j),
-			})
 		}
 	}
 	return slots
