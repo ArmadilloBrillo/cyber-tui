@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/ragnar/cyber-tui/internal/model"
 	"github.com/ragnar/cyber-tui/internal/ui/imgview"
 	"github.com/ragnar/cyber-tui/internal/ui/theme"
@@ -44,13 +44,9 @@ type JukeboxModel struct {
 	width, height       int
 	ready               bool
 	err                 error
-	loc                 *time.Location
 	relaxed             bool
-	timeDisplayFormat   string
 	filterNSFW          bool
 	mutedTopics         map[string]struct{}
-	bookmarkedPostIDs   map[string]struct{}
-	watchedPostIDs      map[string]struct{}
 	inlineImagesEnabled bool
 	revealCW            bool
 }
@@ -161,10 +157,6 @@ func (m JukeboxModel) Update(msg tea.Msg) (JukeboxModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case SharedConfigMsg:
 		m.relaxed = msg.Relaxed
-		if msg.Loc != nil {
-			m.loc = msg.Loc
-		}
-		m.timeDisplayFormat = msg.Settings.TimeDisplayFormat
 		if msg.Settings.FilterNSFW != m.filterNSFW || !sameMutedSet(m.mutedTopics, msg.Settings.MutedTopics) {
 			m.filterNSFW = msg.Settings.FilterNSFW
 			m.mutedTopics = mutedSet(msg.Settings.MutedTopics)
@@ -172,20 +164,6 @@ func (m JukeboxModel) Update(msg tea.Msg) (JukeboxModel, tea.Cmd) {
 		}
 		m.inlineImagesEnabled = msg.InlineImagesEnabled
 		m.revealCW = msg.RevealContentWarnings
-		if m.ready {
-			m = m.refreshContent()
-		}
-		return m, nil
-
-	case BookmarkedIDsMsg:
-		m.bookmarkedPostIDs = msg.PostIDs
-		if m.ready {
-			m = m.refreshContent()
-		}
-		return m, nil
-
-	case WatchedPostIDsMsg:
-		m.watchedPostIDs = msg.PostIDs
 		if m.ready {
 			m = m.refreshContent()
 		}
@@ -306,19 +284,13 @@ func (m JukeboxModel) buildContent() (string, []int, [][]postImageSlot) {
 	var out strings.Builder
 	for i, p := range visible {
 		offsets[i] = currentLine
-		rendered, imgSlots := m.renderPostItem(p, i == m.index)
+		rendered, imgSlots := renderJukeboxCard(p, i == m.index, m.width, m.inlineImagesEnabled, m.revealCW)
 		postImages[i] = imgSlots
 		out.WriteString(rendered + sep)
 		currentLine += lipgloss.Height(rendered) + lineInc - 1
 	}
 	out.WriteString(listFooter(m.loading, m.exhausted))
 	return prefix + strings.TrimRight(out.String(), "\n"), offsets, postImages
-}
-
-func (m JukeboxModel) renderPostItem(p model.Post, selected bool) (string, []postImageSlot) {
-	_, bookmarked := m.bookmarkedPostIDs[p.ID]
-	_, watched := m.watchedPostIDs[p.ID]
-	return RenderPost(p, selected, bookmarked, watched, m.width, m.location(), m.timeDisplayFormat, postMaxBodyLines, m.inlineImagesEnabled, m.revealCW)
 }
 
 func (m JukeboxModel) refreshContent() JukeboxModel {
@@ -334,7 +306,7 @@ func (m JukeboxModel) ensureSelectedVisible() JukeboxModel {
 	if !m.ready || m.index >= len(visible) || m.index >= len(m.itemOffsets) {
 		return m
 	}
-	rendered, _ := m.renderPostItem(visible[m.index], false)
+	rendered, _ := renderJukeboxCard(visible[m.index], false, m.width, m.inlineImagesEnabled, m.revealCW)
 	itemStart := m.itemOffsets[m.index]
 	itemHeight := lipgloss.Height(rendered)
 	itemEnd := itemStart + itemHeight - 1
@@ -390,12 +362,13 @@ func (m JukeboxModel) VisibleInlineImages() []InlineImageSlot {
 				continue
 			}
 			slots = append(slots, InlineImageSlot{
-				URL:       img.URL,
-				Row:       abs - top,
-				ColIndent: 2,
-				MaxCols:   m.width - 4,
-				MaxRows:   inlineImageEncodeMaxRows,
-				Key:       fmt.Sprintf("jukebox:%s:%d", p.ID, j),
+				URL:        img.URL,
+				Row:        abs - top,
+				ColIndent:  2,
+				MaxCols:    jukeboxCoverCols - 2, // margin: sixel may draw wider than asked
+				MaxRows:    inlineImageEncodeMaxRows,
+				Key:        fmt.Sprintf("jukebox:%s:%d", p.ID, j),
+				NoteOnFail: true,
 			})
 		}
 	}
@@ -403,13 +376,6 @@ func (m JukeboxModel) VisibleInlineImages() []InlineImageSlot {
 }
 
 func (m JukeboxModel) viewportHeight() int { return m.height - theme.ChromeHeight }
-
-func (m JukeboxModel) location() *time.Location {
-	if m.loc == nil {
-		return time.UTC
-	}
-	return m.loc
-}
 
 // youtubeVideoIDRe guards the thumbnail URL: ExtractVideoID accepts any
 // youtu.be/<path>.
@@ -429,4 +395,114 @@ func jukeboxCover(a model.Attachment) string {
 		return "https://img.youtube.com/vi/" + id + "/mqdefault.jpg"
 	}
 	return imgview.MusicNoteURL
+}
+
+const (
+	// jukeboxCoverCols fits a 16:9 cover at inlineImageEncodeMaxRows rows
+	// (about 21 columns with 2:1 cells).
+	jukeboxCoverCols = 24
+	jukeboxCoverGap  = 2
+	// jukeboxMinCoverWidth is the narrowest terminal that still leaves a
+	// readable text column beside the cover.
+	jukeboxMinCoverWidth = 60
+)
+
+// renderJukeboxCard renders a post as a track card like the website's
+// Jukebox: cover, title, artist and a meta line, but no post content. With
+// a cover the card is a fixed inlineImageMaxRows tall, the band
+// VisibleInlineImages requires.
+func renderJukeboxCard(p model.Post, selected bool, width int, imagesOn, revealCW bool) (string, []postImageSlot) {
+	inner := max(width-4, 1)
+	var rows []string
+	var slots []postImageSlot
+	audio, ok := firstAudio(p.Attachments)
+	switch {
+	case cwGated(p, revealCW):
+		rows = []string{cwLabel(p.ContentWarning), cwHiddenBar("enter to open", inner)}
+	case !ok:
+		label := p.Title
+		if label == "" {
+			label, _, _ = strings.Cut(strings.TrimSpace(p.Content), "\n")
+		}
+		rows = []string{ansi.Truncate(label, inner, "…")}
+	default:
+		withCover := imagesOn && width >= jukeboxMinCoverWidth
+		textW := inner
+		if withCover {
+			textW = inner - jukeboxCoverCols - jukeboxCoverGap
+		}
+		if p.ContentWarning != "" {
+			rows = append(rows, cwLabel(ansi.Truncate(p.ContentWarning, textW-4, "…")))
+		}
+		rows = append(rows, jukeboxTitleLines(audio.Title, textW)...)
+		if audio.Artist != "" {
+			rows = append(rows, ansi.Truncate(audio.Artist, textW, "…"))
+		}
+		if withCover {
+			rows = append(rows, "")
+		}
+		rows = append(rows, jukeboxMetaLine(p, audio.Genre, textW))
+		if withCover {
+			pad := strings.Repeat(" ", jukeboxCoverCols+jukeboxCoverGap)
+			for len(rows) < inlineImageMaxRows {
+				rows = append(rows, "")
+			}
+			for i := range rows {
+				rows[i] = pad + rows[i]
+			}
+			slots = []postImageSlot{{URL: jukeboxCover(audio), Line: 1}}
+		}
+	}
+	style := theme.Border
+	if selected {
+		style = theme.ActiveBorder
+	}
+	if width-4 > 0 {
+		style = style.Width(width - 2)
+	}
+	return style.Render(strings.Join(rows, "\n")), slots
+}
+
+func firstAudio(atts []model.Attachment) (model.Attachment, bool) {
+	for _, a := range atts {
+		if a.Type == "audio" {
+			return a, true
+		}
+	}
+	return model.Attachment{}, false
+}
+
+// jukeboxTitleLines wraps the track title to at most two lines, ending in
+// "…" when cut.
+func jukeboxTitleLines(title string, w int) []string {
+	if title == "" {
+		return []string{theme.Subtle.Render("untitled")}
+	}
+	lines := strings.Split(ansi.Wrap(title, w, ""), "\n")
+	if len(lines) > 2 {
+		lines = lines[:2]
+		lines[1] = ansi.Truncate(strings.TrimRight(lines[1], " "), w-1, "") + "…"
+	}
+	for i, l := range lines {
+		lines[i] = theme.Highlight.Render(strings.TrimRight(l, " "))
+	}
+	return lines
+}
+
+// jukeboxMetaLine renders "<genre> · from @<author> · <n> ↩", with an
+// [nsfw] tag in front for NSFW posts.
+func jukeboxMetaLine(p model.Post, genre string, w int) string {
+	var parts []string
+	if genre != "" {
+		parts = append(parts, genre)
+	}
+	parts = append(parts, "from @"+p.AuthorUsername)
+	if p.RepliesCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d ↩", p.RepliesCount))
+	}
+	var tag string
+	if p.IsNSFW {
+		tag = theme.Error.Render("[nsfw]") + " "
+	}
+	return tag + theme.Subtle.Render(ansi.Truncate(strings.Join(parts, " · "), w-lipgloss.Width(tag), "…"))
 }

@@ -1,8 +1,10 @@
 package screens
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/ragnar/cyber-tui/internal/model"
 	"github.com/ragnar/cyber-tui/internal/ui/imgview"
 )
@@ -29,5 +31,27 @@ func TestJukeboxCover(t *testing.T) {
 		if got := jukeboxCover(tc.a); got != tc.want {
 			t.Errorf("%s: jukeboxCover = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// ensureSelectedVisible measures cards unselected, and VisibleInlineImages
+// assumes every card with a cover is inlineImageMaxRows tall inside.
+func TestRenderJukeboxCard_FixedHeight(t *testing.T) {
+	short := model.Post{ID: "a", AuthorUsername: "hal", Attachments: []model.Attachment{{Type: "audio", Title: "Hi"}}}
+	long := model.Post{ID: "b", AuthorUsername: "hal", ContentWarning: "loud", IsNSFW: true,
+		Attachments: []model.Attachment{{Type: "audio", Title: strings.Repeat("long title ", 30), Artist: "Ramones", Genre: "punk"}}}
+	want := inlineImageMaxRows + 2 // plus the top and bottom border
+	for _, p := range []model.Post{short, long} {
+		for _, selected := range []bool{false, true} {
+			card, _ := renderJukeboxCard(p, selected, 80, true, true)
+			if h := lipgloss.Height(card); h != want {
+				t.Errorf("post %s selected=%v: height %d, want %d", p.ID, selected, h, want)
+			}
+		}
+	}
+	plain, _ := renderJukeboxCard(short, false, 80, false, false)
+	sel, _ := renderJukeboxCard(short, true, 80, false, false)
+	if lipgloss.Height(plain) != lipgloss.Height(sel) {
+		t.Error("text-only card height depends on selection")
 	}
 }

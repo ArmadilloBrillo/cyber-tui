@@ -8,6 +8,7 @@ import (
 	"image"
 	"math"
 	"math/rand"
+	"net/http"
 	neturl "net/url"
 	"os"
 	"sort"
@@ -1134,7 +1135,6 @@ func (a *App) broadcastBookmarkedIDs() {
 	a.postDetail, _ = a.postDetail.Update(msg)
 	a.guilds, _ = a.guilds.Update(msg)
 	a.topics, _ = a.topics.Update(msg)
-	a.jukebox, _ = a.jukebox.Update(msg)
 	a.search, _ = a.search.Update(msg)
 }
 
@@ -1147,7 +1147,6 @@ func (a *App) broadcastWatchedIDs() {
 	a.postDetail, _ = a.postDetail.Update(msg)
 	a.guilds, _ = a.guilds.Update(msg)
 	a.topics, _ = a.topics.Update(msg)
-	a.jukebox, _ = a.jukebox.Update(msg)
 	a.search, _ = a.search.Update(msg)
 }
 
@@ -4067,7 +4066,11 @@ func (a *App) syncInlineImages() tea.Cmd {
 		key := inlineImageCacheKey(slot, a.graphicsProtocol, ditherOpts)
 		if _, cached := a.inlineImageCache[key]; cached {
 			a.touchInlineImageCache(key)
-			continue
+			// A cached placeholder for a failed fetch is retried once the
+			// cooldown lapses (InlineImageSlot.NoteOnFail).
+			if failedAt, failed := a.inlineImageFailedAt[key]; !failed || time.Since(failedAt) < inlineImageFailureCooldown {
+				continue
+			}
 		}
 		if a.inlineImageFetching[key] {
 			continue
@@ -4117,12 +4120,28 @@ func (a App) fetchInlineImageCmd(slot screens.InlineImageSlot, key string, place
 	maxCols, maxRows := slot.MaxCols, slot.MaxRows
 	url := slot.URL
 	slotKey := slot.Key
+	noteOnFail := slot.NoteOnFail
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		img, err := imgview.Fetch(ctx, url)
+		// fetchErr is reported alongside a placeholder so the slot is retried
+		// after the cooldown; a 404 is final, so its struck note is not.
+		var fetchErr error
 		if err != nil {
-			return inlineImageFetchedMsg{key: key, err: err}
+			if !noteOnFail {
+				return inlineImageFetchedMsg{key: key, err: err}
+			}
+			note := imgview.MusicNoteURL
+			var statusErr *imgview.HTTPStatusError
+			if errors.As(err, &statusErr) && statusErr.Code == http.StatusNotFound {
+				note = imgview.MusicNoteGoneURL
+			} else {
+				fetchErr = err
+			}
+			if img, err = imgview.Fetch(ctx, note); err != nil {
+				return inlineImageFetchedMsg{key: key, err: err}
+			}
 		}
 		var encoded string
 		var rows int
@@ -4140,7 +4159,7 @@ func (a App) fetchInlineImageCmd(slot screens.InlineImageSlot, key string, place
 		if err != nil {
 			return inlineImageFetchedMsg{key: key, err: err}
 		}
-		return inlineImageFetchedMsg{key: key, slotKey: slotKey, rows: rows, encoded: encoded}
+		return inlineImageFetchedMsg{key: key, slotKey: slotKey, rows: rows, encoded: encoded, err: fetchErr}
 	}
 }
 
@@ -4180,9 +4199,13 @@ func (a *App) handleInlineImageFetched(msg tea.Msg) (*App, tea.Cmd, bool) {
 			a.inlineImageFailedAt = make(map[string]time.Time)
 		}
 		a.inlineImageFailedAt[m.key] = time.Now()
+	} else {
+		delete(a.inlineImageFailedAt, m.key)
+	}
+	// A failed fetch can still carry a placeholder (InlineImageSlot.NoteOnFail).
+	if m.encoded == "" {
 		return a, nil, true
 	}
-	delete(a.inlineImageFailedAt, m.key)
 	*a = a.cacheInlineImage(m.key, m.encoded)
 	*a = a.recordInlineImageRealRows(m.slotKey, m.rows)
 	return a, nil, true

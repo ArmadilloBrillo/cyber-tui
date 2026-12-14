@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8182,4 +8184,105 @@ func TestJukebox_GenreFilterFlow(t *testing.T) {
 	if view := ansi.Strip(m.(App).jukebox.View()); !strings.Contains(view, "genre: techno") {
 		t.Errorf("jukebox view does not show the active genre:\n%s", view)
 	}
+}
+
+// --- Jukebox cover placeholders ---
+
+func jukeboxCoverSlot(url string) screens.InlineImageSlot {
+	return screens.InlineImageSlot{URL: url, MaxCols: 22, MaxRows: 6, Key: "jukebox:p1:0", NoteOnFail: true}
+}
+
+func TestFetchInlineImageCmd_CoverPlaceholders(t *testing.T) {
+	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer gone.Close()
+	down := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	down.Close()
+
+	a := loggedInApp()
+	a.graphicsProtocol = imgview.ProtocolKitty
+
+	msg := a.fetchInlineImageCmd(jukeboxCoverSlot(gone.URL), "k", 1, nil)().(inlineImageFetchedMsg)
+	if msg.encoded == "" || msg.err != nil {
+		t.Errorf("404: encoded=%d bytes err=%v, want the struck note and no error (no retry)", len(msg.encoded), msg.err)
+	}
+	struck := msg.encoded
+
+	msg = a.fetchInlineImageCmd(jukeboxCoverSlot(down.URL), "k", 1, nil)().(inlineImageFetchedMsg)
+	if msg.encoded == "" || msg.err == nil {
+		t.Errorf("network error: encoded=%d bytes err=%v, want the plain note and the error (retry)", len(msg.encoded), msg.err)
+	}
+	if msg.encoded == struck {
+		t.Error("network error drew the struck note")
+	}
+
+	plain := jukeboxCoverSlot(gone.URL)
+	plain.NoteOnFail = false
+	msg = a.fetchInlineImageCmd(plain, "k", 1, nil)().(inlineImageFetchedMsg)
+	if msg.encoded != "" || msg.err == nil {
+		t.Errorf("other screens: encoded=%d bytes err=%v, want no placeholder", len(msg.encoded), msg.err)
+	}
+}
+
+func jukeboxAppWithOneCover(t *testing.T) (App, string) {
+	t.Helper()
+	a := loggedInApp()
+	a.width, a.height = 80, 40
+	a.inlineImages = true
+	a.graphicsProtocol = imgview.ProtocolKitty
+	a.active = screenJukebox
+	a.jukebox, _ = a.jukebox.Update(tea.WindowSizeMsg{Width: 80, Height: 40})
+	a.jukebox, _ = a.jukebox.Update(screens.SharedConfigMsg{InlineImagesEnabled: true})
+	a.jukebox = a.jukebox.SetPosts("", []model.Post{{ID: "p1", AuthorUsername: "hal",
+		Attachments: []model.Attachment{{Type: "audio", Src: "https://youtu.be/dQw4w9WgXcQ", Title: "Song"}}}}, "")
+	slots := a.jukebox.VisibleInlineImages()
+	if len(slots) != 1 {
+		t.Fatalf("setup: expected 1 visible cover, got %d", len(slots))
+	}
+	return a, inlineImageCacheKey(slots[0], a.graphicsProtocol, nil)
+}
+
+// A 404 placeholder is final; a network-error placeholder is shown but the
+// real cover is retried after the cooldown.
+func TestJukeboxCover_PlaceholderRetry(t *testing.T) {
+	a, key := jukeboxAppWithOneCover(t)
+	a.syncInlineImages()
+	_, _, _ = a.handleInlineImageFetched(inlineImageFetchedMsg{key: key, encoded: "struck"})
+	lapseCooldownAndSync(t, &a, key)
+	if a.inlineImageFetching[key] {
+		t.Error("a 404 placeholder was refetched")
+	}
+	if a.inlineImageCache[key] != "struck" {
+		t.Error("the 404 placeholder was not cached")
+	}
+
+	a, key = jukeboxAppWithOneCover(t)
+	a.syncInlineImages()
+	_, _, _ = a.handleInlineImageFetched(inlineImageFetchedMsg{key: key, encoded: "note", err: errors.New("offline")})
+	if a.inlineImageCache[key] != "note" {
+		t.Error("the network-error placeholder was not cached")
+	}
+	a.syncInlineImages()
+	if a.inlineImageFetching[key] {
+		t.Error("refetched within the cooldown")
+	}
+	lapseCooldownAndSync(t, &a, key)
+	if !a.inlineImageFetching[key] {
+		t.Error("the real cover was not retried after the cooldown")
+	}
+	_, _, _ = a.handleInlineImageFetched(inlineImageFetchedMsg{key: key, encoded: "cover"})
+	if a.inlineImageCache[key] != "cover" {
+		t.Error("the real cover did not replace the placeholder")
+	}
+}
+
+// lapseCooldownAndSync backdates any failure for key past the cooldown and
+// runs a sync.
+func lapseCooldownAndSync(t *testing.T, a *App, key string) {
+	t.Helper()
+	if _, failed := a.inlineImageFailedAt[key]; failed {
+		a.inlineImageFailedAt[key] = time.Now().Add(-inlineImageFailureCooldown - time.Second)
+	}
+	a.syncInlineImages()
 }

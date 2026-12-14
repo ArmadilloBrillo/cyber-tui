@@ -3,6 +3,7 @@ package imgview_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/gif"
@@ -215,5 +216,14 @@ func TestFetchAny_RejectsUndecodableContent(t *testing.T) {
 	_, _, err := imgview.FetchAny(context.Background(), srv.URL)
 	if err == nil {
 		t.Fatal("FetchAny: want error for non-image content, got nil")
+	}
+}
+
+func TestFetch_StatusErrorCarriesCode(t *testing.T) {
+	srv := serve(t, http.StatusNotFound, []byte("gone"))
+	_, err := imgview.Fetch(context.Background(), srv.URL)
+	var statusErr *imgview.HTTPStatusError
+	if !errors.As(err, &statusErr) || statusErr.Code != http.StatusNotFound {
+		t.Fatalf("Fetch error = %v, want HTTPStatusError with code 404", err)
 	}
 }

@@ -116,3 +116,101 @@ func TestJukebox_EnterOpensPost(t *testing.T) {
 		t.Errorf("cmd() = %#v, want ShowPostMsg for a1", cmd())
 	}
 }
+
+func trackPost(id string) model.Post {
+	return model.Post{ID: id, AuthorUsername: "hal", RepliesCount: 3, Title: "Post title " + id, Content: "post body " + id,
+		Attachments: []model.Attachment{{Type: "audio", Src: "https://youtu.be/dQw4w9WgXcQ", Title: "Song " + id, Artist: "Ramones", Genre: "punk"}}}
+}
+
+func imagesOn(m screens.JukeboxModel) screens.JukeboxModel {
+	m, _ = m.Update(screens.SharedConfigMsg{InlineImagesEnabled: true})
+	return m
+}
+
+// The card shows the track, like the website's Jukebox, not the post.
+func TestJukebox_CardShowsTrackNotPost(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		m := readyJukebox()
+		if on {
+			m = imagesOn(m)
+		}
+		m = m.SetPosts("", []model.Post{trackPost("a1")}, "")
+		view := ansi.Strip(m.View())
+		for _, want := range []string{"Song a1", "Ramones", "punk · from @hal · 3 ↩"} {
+			if !strings.Contains(view, want) {
+				t.Errorf("images=%v: view lacks %q:\n%s", on, want, view)
+			}
+		}
+		for _, unwanted := range []string{"post body a1", "Post title a1"} {
+			if strings.Contains(view, unwanted) {
+				t.Errorf("images=%v: view shows post content %q:\n%s", on, unwanted, view)
+			}
+		}
+	}
+}
+
+func TestJukebox_CoverSlot(t *testing.T) {
+	m := imagesOn(readyJukebox())
+	m = m.SetPosts("", []model.Post{trackPost("a1")}, "")
+	slots := m.VisibleInlineImages()
+	if len(slots) != 1 {
+		t.Fatalf("slots = %#v, want one cover", slots)
+	}
+	s := slots[0]
+	if s.URL != "https://img.youtube.com/vi/dQw4w9WgXcQ/mqdefault.jpg" || s.ColIndent != 2 || s.MaxCols != 22 || s.MaxRows != 6 || !s.NoteOnFail {
+		t.Errorf("slot = %#v, want the thumbnail at col 2, 22x6, NoteOnFail", s)
+	}
+}
+
+func TestJukebox_NoCoverSlot(t *testing.T) {
+	cw := trackPost("a1")
+	cw.ContentWarning = "loud"
+	cases := []struct {
+		name  string
+		m     screens.JukeboxModel
+		posts []model.Post
+	}{
+		{"images off", readyJukebox(), []model.Post{trackPost("a1")}},
+		{"content warning not revealed", imagesOn(readyJukebox()), []model.Post{cw}},
+	}
+	narrow := screens.NewJukeboxModel()
+	narrow, _ = narrow.Update(tea.WindowSizeMsg{Width: 50, Height: 24})
+	cases = append(cases, struct {
+		name  string
+		m     screens.JukeboxModel
+		posts []model.Post
+	}{"narrow terminal", imagesOn(narrow), []model.Post{trackPost("a1")}})
+	for _, tc := range cases {
+		m := tc.m.SetPosts("", tc.posts, "")
+		if slots := m.VisibleInlineImages(); len(slots) != 0 {
+			t.Errorf("%s: slots = %#v, want none", tc.name, slots)
+		}
+	}
+	m := imagesOn(readyJukebox()).SetPosts("", []model.Post{cw}, "")
+	if view := ansi.Strip(m.View()); strings.Contains(view, "Song a1") || !strings.Contains(view, "CW: loud") {
+		t.Errorf("a content-warned track must stay hidden behind its label:\n%s", view)
+	}
+}
+
+func TestJukebox_LongTitleWrapsToTwoLines(t *testing.T) {
+	p := trackPost("a1")
+	p.Attachments[0].Title = strings.Repeat("word ", 40) + "LASTWORD"
+	m := readyJukebox().SetPosts("", []model.Post{p}, "")
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "…") || strings.Contains(view, "LASTWORD") {
+		t.Errorf("want the title cut with …:\n%s", view)
+	}
+	if n := strings.Count(view, "word"); n == 0 || n >= 40 {
+		t.Errorf("title shown %d times in pieces, want a two-line cut:\n%s", n, view)
+	}
+}
+
+// The API filters on audio, but a post without an audio attachment must
+// still render rather than crash.
+func TestJukebox_PostWithoutAudio(t *testing.T) {
+	m := readyJukebox().SetPosts("", []model.Post{{ID: "x", Content: "no track here\nsecond line"}}, "")
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "no track here") || strings.Contains(view, "second line") {
+		t.Errorf("want a one-line card with the first content line:\n%s", view)
+	}
+}
