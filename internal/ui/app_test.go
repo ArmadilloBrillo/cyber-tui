@@ -7771,3 +7771,170 @@ func TestShowNotificationPost_NoPostID_LoadsBySlug(t *testing.T) {
 		t.Errorf("origin = %v, want screenNotifications", loaded.origin)
 	}
 }
+
+// --- account state (API v0.9.7) ---
+
+func blockedErr(state api.AccountState) error {
+	return &api.APIError{Code: "BANNED", Status: 403, Message: "blocked", Account: state}
+}
+
+func TestFriendlyErr_AccountStates(t *testing.T) {
+	cases := map[api.AccountState]string{
+		api.AccountBanned:          "This account is banned or disabled.",
+		api.AccountDeleted:         "This account has been deleted.",
+		api.AccountDeletionPending: "Couldn't cancel the pending account deletion. Try again, or sign in on the website.",
+	}
+	for state, want := range cases {
+		if got := friendlyErr(blockedErr(state)); got != want {
+			t.Errorf("friendlyErr(%s) = %q, want %q", state, got, want)
+		}
+	}
+}
+
+func TestLoginCmd_AccountBlocked_ShowsFriendlyText(t *testing.T) {
+	a := NewApp(api.NewMockClient())
+	a.ephemeral = true
+	msg := a.loginCmd("banned@example.com", "pw")()
+	lem, ok := msg.(screens.LoginErrMsg)
+	if !ok {
+		t.Fatalf("expected LoginErrMsg, got %T", msg)
+	}
+	if lem.Err == nil || lem.Err.Error() != "This account is banned or disabled." {
+		t.Errorf("Err = %v, want the friendly banned text", lem.Err)
+	}
+	if lem.EmailNotVerified {
+		t.Error("EmailNotVerified = true for a banned account")
+	}
+}
+
+type blockedRefreshClient struct{ *api.MockClient }
+
+func (c *blockedRefreshClient) LoginWithRefreshToken(string) (model.Tokens, error) {
+	return model.Tokens{}, blockedErr(api.AccountDeleted)
+}
+
+type blockedProfileClient struct{ *api.MockClient }
+
+func (c *blockedProfileClient) GetOwnProfile() (model.User, error) {
+	return model.User{}, blockedErr(api.AccountBanned)
+}
+
+// A blocked account at startup must not leave its refresh token saved, or
+// every launch retries it and shows the same error.
+func TestTokenLoginCmd_AccountBlocked_ClearsSavedToken(t *testing.T) {
+	clients := map[string]api.Client{
+		"refresh": &blockedRefreshClient{api.NewMockClient()},
+		"profile": &blockedProfileClient{api.NewMockClient()},
+	}
+	for name, client := range clients {
+		t.Setenv("HOME", t.TempDir())
+		if err := config.Save(config.Config{RefreshToken: "saved", Email: "me@example.com"}); err != nil {
+			t.Fatalf("config.Save: %v", err)
+		}
+		a := NewApp(client)
+		msg := a.tokenLoginCmd("saved")()
+		lem, ok := msg.(screens.LoginErrMsg)
+		if !ok {
+			t.Fatalf("%s: expected LoginErrMsg, got %T", name, msg)
+		}
+		if lem.Err == nil || lem.Err.Error() != friendlyErr(lem.Err) {
+			t.Errorf("%s: Err = %v, want friendly account text", name, lem.Err)
+		}
+		if _, isBlocked := api.AccountBlocked(lem.Err); isBlocked {
+			t.Errorf("%s: login screen got the raw API error, want friendly text", name)
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		if cfg.RefreshToken != "" {
+			t.Errorf("%s: saved refresh token = %q, want cleared", name, cfg.RefreshToken)
+		}
+		if cfg.Email != "me@example.com" {
+			t.Errorf("%s: saved email = %q, want kept for prefill", name, cfg.Email)
+		}
+	}
+}
+
+func TestHandleUnauthorized_ShowsReasonOnLoginScreen(t *testing.T) {
+	cases := map[string]struct {
+		err  error
+		want string
+	}{
+		"blocked": {blockedErr(api.AccountBanned), "This account is banned or disabled."},
+		"expired": {api.ErrUnauthorized, "session expired"},
+	}
+	for name, tc := range cases {
+		a := loggedInApp()
+		a.ephemeral = true
+		m, _ := a.Update(errMsg{tc.err})
+		got := m.(App)
+		if got.active != screenLogin {
+			t.Fatalf("%s: active = %v, want screenLogin", name, got.active)
+		}
+		if view := ansi.Strip(got.view()); !strings.Contains(view, tc.want) {
+			t.Errorf("%s: login view does not show %q", name, tc.want)
+		}
+	}
+}
+
+// Requests in flight when the session ends fail after the sign-out. They must
+// not set a notification that would show after the next login.
+func TestHandleUnauthorized_LateErrorOnLoginScreen_NoNotification(t *testing.T) {
+	a := loggedInApp()
+	a.ephemeral = true
+	m, _ := a.Update(errMsg{blockedErr(api.AccountBanned)})
+	m, _ = m.(App).Update(actionErrMsg{blockedErr(api.AccountBanned)})
+	m, _ = m.(App).Update(errMsg{api.ErrUnauthorized})
+	if got := m.(App); got.notifyText != "" {
+		t.Errorf("notifyText = %q after late errors on the login screen, want empty", got.notifyText)
+	}
+}
+
+type pollErrClient struct {
+	*api.MockClient
+	err error
+}
+
+func (c *pollErrClient) GetFeed(string) ([]model.Post, string, error) { return nil, "", c.err }
+func (c *pollErrClient) GetUnreadNotificationCount() (int, bool, error) {
+	return 0, false, c.err
+}
+
+// The background polls are the only traffic while the user is idle, so they
+// must report a session-ending error; anything else stays swallowed.
+func TestBackgroundPolls_ReportOnlySessionEndingErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"blocked", blockedErr(api.AccountBanned), true},
+		{"expired", api.ErrUnauthorized, true},
+		{"network", errors.New("network down"), false},
+	} {
+		a := NewApp(&pollErrClient{api.NewMockClient(), tc.err})
+		for cmdName, cmd := range map[string]tea.Cmd{"feed peek": a.fetchFeedPeekCmd(), "unread count": a.fetchUnreadCountCmd()} {
+			_, isActionErr := cmd().(actionErrMsg)
+			if isActionErr != tc.want {
+				t.Errorf("%s, %s: returned actionErrMsg = %v, want %v", cmdName, tc.name, isActionErr, tc.want)
+			}
+		}
+	}
+}
+
+// 403 handlers that show a specific message must leave account-state errors
+// alone so they reach the sign-out path.
+func TestForbiddenHandlers_PassAccountStateThrough(t *testing.T) {
+	blocked := blockedErr(api.AccountBanned)
+	if _, ok := editErrorMsg(blocked).(actionErrMsg); !ok {
+		t.Error("editErrorMsg swallowed an account-state error")
+	}
+	if _, ok := flagErrorMsg(blocked).(actionErrMsg); !ok {
+		t.Error("flagErrorMsg swallowed an account-state error")
+	}
+	plain := &api.APIError{Code: "FORBIDDEN", Status: 403, Message: "no"}
+	if _, ok := editErrorMsg(plain).(notifyMsg); !ok {
+		t.Error("editErrorMsg no longer handles an ordinary 403")
+	}
+}

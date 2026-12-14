@@ -1610,7 +1610,7 @@ func (a *App) handlePostDetail(msg tea.Msg) (*App, tea.Cmd, bool) {
 				return a, notifyCmd, true
 			}
 			return a, tea.Batch(notifyCmd, a.getAttendanceCmd(msg.postID)), true
-		case isAPIErr && apiErr.Status == 403:
+		case isAPIErr && apiErr.Status == 403 && apiErr.Account == "":
 			*a, notifyCmd = a.notify(notifyError, "can't attend — the author has blocked you")
 			return a, notifyCmd, true
 		}
@@ -3053,8 +3053,13 @@ func (a *App) handleUnauthorized(msg tea.Msg) (*App, tea.Cmd, bool) {
 	default:
 		return a, nil, false
 	}
-	if !errors.Is(err, api.ErrUnauthorized) || a.active == screenLogin {
+	if !errors.Is(err, api.ErrUnauthorized) {
 		return a, nil, false
+	}
+	if a.active == screenLogin {
+		// A request still in flight at sign-out; its notification would only
+		// show after the next login.
+		return a, nil, true
 	}
 
 	_ = a.client.Logout()
@@ -3072,9 +3077,14 @@ func (a *App) handleUnauthorized(msg tea.Msg) (*App, tea.Cmd, bool) {
 	a.active = screenLogin
 	a.login = screens.NewLoginModel(a.currentUser.Email)
 
-	var cmd tea.Cmd
-	*a, cmd = a.notify(notifyWarn, "session expired — please log in again")
-	return a, cmd, true
+	// The login screen draws only itself, not the notification banner, so
+	// the reason goes into its error line.
+	reason := "session expired — please log in again"
+	if _, ok := api.AccountBlocked(err); ok {
+		reason = friendlyErr(err)
+	}
+	a.login, _ = a.login.Update(screens.LoginErrMsg{Err: errors.New(reason)})
+	return a, nil, true
 }
 
 func (a *App) handleErr(msg tea.Msg) (*App, tea.Cmd, bool) {
@@ -3116,9 +3126,18 @@ func (a *App) handleErr(msg tea.Msg) (*App, tea.Cmd, bool) {
 	return a, cmd, true
 }
 
+var accountBlockedText = map[api.AccountState]string{
+	api.AccountBanned:          "This account is banned or disabled.",
+	api.AccountDeleted:         "This account has been deleted.",
+	api.AccountDeletionPending: "Couldn't cancel the pending account deletion. Try again, or sign in on the website.",
+}
+
 // friendlyErr converts an API error into human-facing banner text, softening the
 // raw "API error NOT_FOUND (404): …" wording for the common deleted-resource case.
 func friendlyErr(err error) string {
+	if state, ok := api.AccountBlocked(err); ok {
+		return accountBlockedText[state]
+	}
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) {
 		switch {
@@ -4852,10 +4871,15 @@ type loginSuccessMsg struct {
 // itself succeeds regardless of verification status (per the API docs, an
 // idToken is required to call resend-verification, which only makes sense
 // if login itself didn't already block on this) — the 403 shows up on the
-// profile fetch that follows.
+// profile fetch that follows. A banned or deleted account gets its friendly
+// text, since the login screen prints Err as is. idToken is "" when login or
+// refresh itself failed; there is then nothing to resend with.
 func loginErrMsgFor(err error, idToken string) screens.LoginErrMsg {
+	if _, ok := api.AccountBlocked(err); ok {
+		return screens.LoginErrMsg{Err: errors.New(friendlyErr(err))}
+	}
 	var apiErr *api.APIError
-	if errors.As(err, &apiErr) && apiErr.Code == "EMAIL_NOT_VERIFIED" {
+	if idToken != "" && errors.As(err, &apiErr) && apiErr.Code == "EMAIL_NOT_VERIFIED" {
 		return screens.LoginErrMsg{Err: err, EmailNotVerified: true, IDToken: idToken}
 	}
 	return screens.LoginErrMsg{Err: err}
@@ -4876,7 +4900,7 @@ func (a *App) loginCmd(email, password string) tea.Cmd {
 	return func() tea.Msg {
 		tokens, err := a.client.Login(email, password)
 		if err != nil {
-			return screens.LoginErrMsg{Err: err}
+			return loginErrMsgFor(err, "")
 		}
 		// Initialise the RTDB client using the URL returned by the API (best effort).
 		if hc, ok := a.client.(*api.HTTPClient); ok {
@@ -4912,17 +4936,25 @@ func (a *App) loginCmd(email, password string) tea.Cmd {
 // to the login screen by returning a LoginErrMsg.
 func (a *App) tokenLoginCmd(refreshToken string) tea.Cmd {
 	relaxed := a.relaxed
+	// A banned or deleted account would fail the same way on every launch,
+	// so its saved refresh token is dropped.
+	fail := func(err error, idToken string) tea.Msg {
+		if _, ok := api.AccountBlocked(err); ok {
+			a.saveConfig(func(cfg *config.Config) { cfg.RefreshToken = "" })
+		}
+		return loginErrMsgFor(err, idToken)
+	}
 	return func() tea.Msg {
 		tokens, err := a.client.LoginWithRefreshToken(refreshToken)
 		if err != nil {
-			return screens.LoginErrMsg{Err: err}
+			return fail(err, "")
 		}
 		if hc, ok := a.client.(*api.HTTPClient); ok {
 			_ = hc.InitRTDB(tokens.IDToken, tokens.RTDBUrl)
 		}
 		user, err := a.client.GetOwnProfile()
 		if err != nil {
-			return loginErrMsgFor(err, tokens.IDToken)
+			return fail(err, tokens.IDToken)
 		}
 		if hc, ok := a.client.(*api.HTTPClient); ok {
 			hc.SetCurrentUID(user.ID)
@@ -5416,10 +5448,14 @@ func (a *App) loadFeedCmd() tea.Cmd {
 
 // fetchFeedPeekCmd fetches the newest page of the feed for the background
 // poll to diff against the currently loaded posts. Errors are swallowed
-// (nil msg) — a missed poll just tries again on the next tick.
+// (nil msg), so a missed poll just tries again on the next tick, except one
+// that ends the session.
 func (a *App) fetchFeedPeekCmd() tea.Cmd {
 	return func() tea.Msg {
 		posts, _, err := a.client.GetFeed("")
+		if errors.Is(err, api.ErrUnauthorized) {
+			return actionErrMsg{err} // idle users are only signed out through the polls
+		}
 		if err != nil {
 			return nil
 		}
@@ -5756,7 +5792,7 @@ func (a *App) createReplyCmd(postID, content, parentReplyID string, audioAttachm
 			// The 'r' guard should prevent this; a 403 means an endpoint
 			// returned the post without repliesDisabled.
 			var apiErr *api.APIError
-			if errors.As(err, &apiErr) && apiErr.Status == 403 {
+			if errors.As(err, &apiErr) && apiErr.Status == 403 && apiErr.Account == "" {
 				return notifyMsg{level: notifyError, text: "replies are disabled on this post"}
 			}
 			return actionErrMsg{err}
@@ -6776,7 +6812,7 @@ func (a *App) editReplyCmd(replyID, content string) tea.Cmd {
 // submitting). Anything else falls through to actionErrMsg's normal handling.
 func editErrorMsg(err error) tea.Msg {
 	var apiErr *api.APIError
-	if errors.As(err, &apiErr) && apiErr.Status == 403 {
+	if errors.As(err, &apiErr) && apiErr.Status == 403 && apiErr.Account == "" {
 		return notifyMsg{level: notifyError, text: "can't edit — outside the 5-minute window or not a supporter"}
 	}
 	return actionErrMsg{err}
@@ -6800,7 +6836,7 @@ func flagResultText(alreadyFlagged bool) string {
 // (including the session-expiry redirect in handleUnauthorized).
 func flagErrorMsg(err error) tea.Msg {
 	var apiErr *api.APIError
-	if errors.As(err, &apiErr) && apiErr.Status == 403 {
+	if errors.As(err, &apiErr) && apiErr.Status == 403 && apiErr.Account == "" {
 		return notifyMsg{level: notifyError, text: "you can't report your own content"}
 	}
 	return actionErrMsg{err}
@@ -6994,6 +7030,9 @@ func (a *App) checkForUpdateCmd() tea.Cmd {
 func (a *App) fetchUnreadCountCmd() tea.Cmd {
 	return func() tea.Msg {
 		count, exact, err := a.client.GetUnreadNotificationCount()
+		if errors.Is(err, api.ErrUnauthorized) {
+			return actionErrMsg{err}
+		}
 		if err != nil {
 			return nil
 		}
