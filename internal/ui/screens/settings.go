@@ -137,6 +137,14 @@ var settingsGroups = []settingsGroup{
 				},
 			},
 			{
+				label: "hide audio in feed", kind: "bool",
+				getBool: func(m SettingsModel) bool { return m.settings.HideAudioInFeed },
+				toggle: func(m SettingsModel) SettingsModel {
+					m.settings.HideAudioInFeed = !m.settings.HideAudioInFeed
+					return m
+				},
+			},
+			{
 				// Internally tracked as feedManualRefreshOnly (true = off);
 				// inverted here so "on" reads as the enabled state — see
 				// docs/39-feed-background-poll.md.
@@ -497,6 +505,7 @@ func settingsEqual(a, b model.Settings) bool {
 		a.ShowFollowerCount == b.ShowFollowerCount &&
 		a.AutoWatchOnReply == b.AutoWatchOnReply &&
 		a.ShowGuildPostsInFeed == b.ShowGuildPostsInFeed &&
+		a.HideAudioInFeed == b.HideAudioInFeed &&
 		a.ColorNicknames == b.ColorNicknames &&
 		a.ImagePixelSize == b.ImagePixelSize &&
 		a.ImageColor == b.ImageColor &&

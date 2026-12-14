@@ -542,6 +542,7 @@ type wireSettings struct {
 	ShowFollowerCount    bool                `json:"showFollowerCount"`
 	AutoWatchOnReply     bool                `json:"autoWatchOnReply"`
 	ShowGuildPostsInFeed bool                `json:"showGuildPostsInFeed"`
+	HideAudioInFeed      bool                `json:"hideAudioInFeed"`
 	ColorNicknames       bool                `json:"colorNicknames"`
 	IconTheme            string              `json:"iconTheme"`
 	FollowedTopics       []string            `json:"followedTopics"`
@@ -566,6 +567,7 @@ type wirePatchSettings struct {
 	ShowFollowerCount    bool           `json:"showFollowerCount"`
 	AutoWatchOnReply     bool           `json:"autoWatchOnReply"`
 	ShowGuildPostsInFeed bool           `json:"showGuildPostsInFeed"`
+	HideAudioInFeed      bool           `json:"hideAudioInFeed"`
 	ColorNicknames       bool           `json:"colorNicknames"`
 	TimeDisplayFormat    string         `json:"timeDisplayFormat"`
 	DefaultPublicPost    bool           `json:"defaultPublicPost"`
@@ -1258,6 +1260,7 @@ func wireSettingsToModel(w wireSettings) model.Settings {
 		ShowFollowerCount:    w.ShowFollowerCount,
 		AutoWatchOnReply:     w.AutoWatchOnReply,
 		ShowGuildPostsInFeed: w.ShowGuildPostsInFeed,
+		HideAudioInFeed:      w.HideAudioInFeed,
 		ColorNicknames:       w.ColorNicknames,
 		IconTheme:            w.IconTheme,
 		FollowedTopics:       w.FollowedTopics,
@@ -1801,6 +1804,7 @@ func (c *HTTPClient) UpdateSettings(update model.Settings) error {
 		ShowFollowerCount:    update.ShowFollowerCount,
 		AutoWatchOnReply:     update.AutoWatchOnReply,
 		ShowGuildPostsInFeed: update.ShowGuildPostsInFeed,
+		HideAudioInFeed:      update.HideAudioInFeed,
 		ColorNicknames:       update.ColorNicknames,
 		TimeDisplayFormat:    update.TimeDisplayFormat,
 		DefaultPublicPost:    update.DefaultPublicPost,

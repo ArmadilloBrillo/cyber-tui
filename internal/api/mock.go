@@ -234,6 +234,28 @@ func (m *MockClient) GetFeed(cursor string) ([]model.Post, string, error) {
 				UTCOffsetMinutes: 60,
 			},
 		},
+		{
+			ID:             "p5",
+			AuthorID:       "3",
+			AuthorUsername: "wintermute",
+			Content:        "for the long drive",
+			CreatedAt:      time.Now().Add(-6 * time.Hour),
+			Attachments: []model.Attachment{{
+				Type: "audio", Origin: "youtube", Src: "https://www.youtube.com/watch?v=example1",
+				Artist: "Night Drive", Title: "Neon Rain", Genre: "synthwave",
+			}},
+		},
+		{
+			ID:             "p6",
+			AuthorID:       "1",
+			AuthorUsername: "neuromancer",
+			Content:        "low and slow",
+			CreatedAt:      time.Now().Add(-8 * time.Hour),
+			Attachments: []model.Attachment{{
+				Type: "audio", Origin: "youtube", Src: "https://www.youtube.com/watch?v=example2",
+				Artist: "Static Field", Title: "Dial Tone", Genre: "ambient",
+			}},
+		},
 	}, "", nil
 }
 

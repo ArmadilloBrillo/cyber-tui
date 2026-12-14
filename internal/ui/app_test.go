@@ -2280,6 +2280,7 @@ func TestHandleSettings_ManualToAutoRestartsFeedPoll(t *testing.T) {
 // docs/54-muted-topics.md.
 func TestHandleTopics_SetMutedTopics_AppliesAndDebouncesSave(t *testing.T) {
 	a := loggedInApp()
+	a.settingsLoaded = true
 
 	_, cmd, ok := a.handleTopics(screens.SetMutedTopicsMsg{Topics: []string{"crypto"}})
 	if !ok {
@@ -2336,6 +2337,7 @@ func (c updateSettingsFailClient) UpdateSettings(model.Settings) error {
 // the server accepted (mutedTopicsSaved) and shows an error banner.
 func TestHandleTopics_SetMutedTopics_RollsBackOnSaveFailure(t *testing.T) {
 	a := NewApp(updateSettingsFailClient{api.NewMockClient()})
+	a.settingsLoaded = true
 	a.active = screenFeed
 	// Login baseline: "news" is already muted and persisted.
 	_, _, _ = a.handleSettings(settingsLoadedMsg{settings: model.Settings{MutedTopics: []string{"news"}}})
@@ -7936,5 +7938,87 @@ func TestForbiddenHandlers_PassAccountStateThrough(t *testing.T) {
 	plain := &api.APIError{Code: "FORBIDDEN", Status: 403, Message: "no"}
 	if _, ok := editErrorMsg(plain).(notifyMsg); !ok {
 		t.Error("editErrorMsg no longer handles an ordinary 403")
+	}
+}
+
+// --- settings save guard ---
+
+type updateSettingsSpyClient struct {
+	*api.MockClient
+	calls int
+}
+
+func (c *updateSettingsSpyClient) UpdateSettings(model.Settings) error {
+	c.calls++
+	return nil
+}
+
+// Before GetSettings succeeds, a.settings is all zero values. Saving it would
+// reset every account setting on the server.
+func TestSettingsSave_BeforeSettingsLoad_DoesNotPatch(t *testing.T) {
+	spy := &updateSettingsSpyClient{MockClient: api.NewMockClient()}
+	a := NewApp(spy)
+	a.ephemeral = true
+	a.active = screenSettings
+
+	m, cmd := a.Update(screens.SaveSettingsMsg{Settings: model.Settings{HideAudioInFeed: true}, RemoteChanged: true})
+	runCmd(t, cmd)
+	m, cmd = m.(App).Update(mutedTopicsFlushMsg{seq: m.(App).mutedTopicsSaveSeq})
+	runCmd(t, cmd)
+	if spy.calls != 0 {
+		t.Errorf("UpdateSettings called %d times before settings loaded, want 0", spy.calls)
+	}
+
+	m, _ = m.(App).Update(settingsLoadedMsg{settings: model.Settings{}})
+	_, cmd = m.(App).Update(mutedTopicsFlushMsg{seq: m.(App).mutedTopicsSaveSeq})
+	runCmd(t, cmd)
+	if spy.calls != 1 {
+		t.Errorf("UpdateSettings called %d times after settings loaded, want 1", spy.calls)
+	}
+}
+
+func TestHandleUnauthorized_ResetsSettingsLoaded(t *testing.T) {
+	a := loggedInApp()
+	a.ephemeral = true
+	a.settingsLoaded = true
+	m, _ := a.Update(errMsg{api.ErrUnauthorized})
+	if m.(App).settingsLoaded {
+		t.Error("settingsLoaded still true after sign-out; the next login could PATCH the old account's settings")
+	}
+}
+
+// --- hideAudioInFeed ---
+
+func hiddenAudioPost(id, content string) model.Post {
+	return model.Post{ID: id, Content: content, Attachments: []model.Attachment{{Type: "audio"}}}
+}
+
+func TestFeedLoaded_AllPostsHidden_LoadsNextPage(t *testing.T) {
+	a := loggedInApp()
+	a.feed, _ = a.feed.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	a.settings.HideAudioInFeed = true
+	a.broadcastConfig()
+
+	_, cmd := a.Update(feedLoadedMsg{posts: []model.Post{hiddenAudioPost("a1", "x"), hiddenAudioPost("a2", "y")}, cursor: "c1"})
+	if cmd == nil {
+		t.Fatal("expected a load-more cmd when the whole page is hidden")
+	}
+	if got, ok := cmd().(screens.LoadMoreFeedMsg); !ok || got.Cursor != "c1" {
+		t.Errorf("cmd() = %#v, want LoadMoreFeedMsg{Cursor: c1}", cmd())
+	}
+}
+
+func TestScanPeekedPosts_SkipsHiddenAudioPost(t *testing.T) {
+	a := loggedInApp()
+	a.desktopNotifications = true
+	a.keywordAlerts = []string{"cyberdeck"}
+	a.notifications, _ = a.notifications.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	a.settings.HideAudioInFeed = true
+	a.broadcastConfig()
+
+	m, _ := a.Update(feedLoadedMsg{posts: []model.Post{{ID: "p1", Content: "hello"}}})
+	m, _ = m.(App).Update(feedPeekMsg{posts: []model.Post{hiddenAudioPost("p2", "cyberdeck mixtape")}})
+	if n := m.(App).notifications.UnreadCount(); n != 0 {
+		t.Errorf("keyword alert fired for a post the feed hides: unread = %d, want 0", n)
 	}
 }

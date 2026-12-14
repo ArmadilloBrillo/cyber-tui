@@ -493,6 +493,10 @@ type App struct {
 
 	// settings holds the user's preferences fetched from GET /v1/settings on login.
 	settings model.Settings
+	// settingsLoaded is set once GET /v1/settings succeeds this session. Until
+	// then settings holds zero values (or the previous account's), and saving
+	// them would reset every setting on the server.
+	settingsLoaded bool
 
 	// wanderLust is the local config value for wander mode. Defaults to false (off).
 	wanderLust bool
@@ -1418,11 +1422,15 @@ func (a *App) handleFeed(msg tea.Msg) (*App, tea.Cmd, bool) {
 	case feedLoadedMsg:
 		a.feed = a.feed.SetPosts(msg.posts, msg.cursor)
 		a.markPostsSeenForKeywords(msg.posts)
-		return a, nil, true
+		var cmd tea.Cmd
+		a.feed, cmd = a.feed.LoadMoreIfShort()
+		return a, cmd, true
 	case feedPageMsg:
 		a.feed = a.feed.AppendPosts(msg.posts, msg.cursor)
 		a.markPostsSeenForKeywords(msg.posts)
-		return a, nil, true
+		var cmd tea.Cmd
+		a.feed, cmd = a.feed.LoadMoreIfShort()
+		return a, cmd, true
 	case screens.RefreshFeedMsg:
 		return a, a.loadFeedCmd(), true
 	case screens.LoadMoreFeedMsg:
@@ -2022,6 +2030,7 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case settingsLoadedMsg:
 		a.settings = msg.settings
+		a.settingsLoaded = true
 		a.mutedTopicsSaved = msg.settings.MutedTopics // rollback baseline for Topics-tab mute/unmute
 		a.settingsScreen = a.settingsScreen.SetSettings(msg.settings)
 		a.broadcastConfig()
@@ -2033,6 +2042,9 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 		return a, nil, true
 
 	case screens.SaveSettingsMsg:
+		if msg.RemoteChanged && !a.settingsLoaded {
+			return a, func() tea.Msg { return notifyMsg{level: notifyError, text: errSettingsNotLoaded.Error()} }, true
+		}
 		s := msg.Settings
 		p := msg.Prefs
 		a.settingsSaveSeq++
@@ -2774,6 +2786,9 @@ func (a *App) handleTopics(msg tea.Msg) (*App, tea.Cmd, bool) {
 		if msg.seq != a.mutedTopicsSaveSeq {
 			return a, nil, true // superseded by a newer toggle
 		}
+		if !a.settingsLoaded {
+			return a, func() tea.Msg { return mutedTopicsSaveResultMsg{err: errSettingsNotLoaded} }, true
+		}
 		s := a.settings
 		attempted := append([]string(nil), s.MutedTopics...)
 		return a, func() tea.Msg {
@@ -3064,6 +3079,7 @@ func (a *App) handleUnauthorized(msg tea.Msg) (*App, tea.Cmd, bool) {
 
 	_ = a.client.Logout()
 	a.tokens = model.Tokens{}
+	a.settingsLoaded = false
 	a.cmail = a.cmail.CancelUserConvsSubscription()
 	a.cmail = a.cmail.CancelSubscription()
 	a.chatrooms = a.chatrooms.CancelSubscription()
@@ -3125,6 +3141,8 @@ func (a *App) handleErr(msg tea.Msg) (*App, tea.Cmd, bool) {
 	*a, cmd = a.notify(notifyError, friendlyErr(m.err))
 	return a, cmd, true
 }
+
+var errSettingsNotLoaded = errors.New("settings haven't loaded yet, try again in a moment")
 
 var accountBlockedText = map[api.AccountState]string{
 	api.AccountBanned:          "This account is banned or disabled.",
@@ -6000,7 +6018,7 @@ func (a *App) handleNotifications(msg tea.Msg) (*App, tea.Cmd, bool) {
 	case feedPeekMsg:
 		a.feed = a.feed.SetPendingNew(msg.posts)
 		var cmd tea.Cmd
-		*a, cmd = a.scanPeekedPostsForKeywords(msg.posts)
+		*a, cmd = a.scanPeekedPostsForKeywords(a.feed.VisibleOf(msg.posts))
 		return a, cmd, true
 	}
 	return a, nil, false

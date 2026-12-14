@@ -4566,3 +4566,32 @@ func TestAccountBlocked_DeletedConfirmedByRefresh(t *testing.T) {
 		t.Errorf("AccountBlocked = %q, %v; want deleted, true", state, ok)
 	}
 }
+
+// The TUI reads hideAudioInFeed and sends back what it read, so a save from
+// the TUI never resets the value set on the website.
+func TestHTTPSettings_HideAudioInFeed_RoundTrips(t *testing.T) {
+	var gotBody map[string]any
+	c := newClient(t, loginHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PATCH" {
+			json.NewDecoder(r.Body).Decode(&gotBody)
+			writeOK(t, w, map[string]any{})
+			return
+		}
+		writeOK(t, w, map[string]any{"hideAudioInFeed": true})
+	})))
+	c.Login("u@example.com", "pass")
+
+	settings, err := c.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	if !settings.HideAudioInFeed {
+		t.Fatal("HideAudioInFeed should parse as true from the response")
+	}
+	if err := c.UpdateSettings(settings); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	if gotBody["hideAudioInFeed"] != true {
+		t.Errorf("PATCH body hideAudioInFeed = %v, want true sent back untouched", gotBody["hideAudioInFeed"])
+	}
+}

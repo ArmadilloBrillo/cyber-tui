@@ -127,6 +127,7 @@ type FeedModel struct {
 	watchedPostIDs    map[string]struct{}
 	filterNSFW        bool
 	mutedTopics       map[string]struct{} // Settings.MutedTopics; posts tagged with any are hidden
+	hideAudio         bool                // Settings.HideAudioInFeed; the server doesn't filter
 
 	// bodyCache memoizes renderPostBody per post ID, keyed additionally by
 	// whatever else affects its output — see renderPost. Selection state
@@ -269,13 +270,13 @@ func (m FeedModel) SetPendingNew(posts []model.Post) FeedModel {
 
 // PendingNewCount reports how many staged-but-unmerged posts are pending,
 // for the tab-bar badge.
-func (m FeedModel) PendingNewCount() int { return len(m.pendingNew) }
+func (m FeedModel) PendingNewCount() int { return len(m.VisibleOf(m.pendingNew)) }
 
 // PendingNewLabel returns the "↑ load N new entries ↑" chrome message for
 // the separator bar, or "" if nothing is pending. N is a floor ("N+") when
 // pendingCapped is set — see SetPendingNew.
 func (m FeedModel) PendingNewLabel() string {
-	n := len(m.pendingNew)
+	n := m.PendingNewCount()
 	if n == 0 {
 		return ""
 	}
@@ -407,21 +408,47 @@ func (m FeedModel) RemovePost(postID string) FeedModel {
 	return m
 }
 
-func (m FeedModel) visiblePosts() []model.Post {
-	if !m.filterNSFW && len(m.mutedTopics) == 0 {
-		return m.posts
+func (m FeedModel) visiblePosts() []model.Post { return m.VisibleOf(m.posts) }
+
+// VisibleOf returns the posts the feed's client-side filters (NSFW, muted
+// topics, hideAudioInFeed) let through.
+func (m FeedModel) VisibleOf(posts []model.Post) []model.Post {
+	if !m.filterNSFW && len(m.mutedTopics) == 0 && !m.hideAudio {
+		return posts
 	}
-	out := m.posts[:0:0]
-	for _, p := range m.posts {
+	out := posts[:0:0]
+	for _, p := range posts {
 		if m.filterNSFW && p.IsNSFW {
 			continue
 		}
 		if topicMuted(p.Topics, m.mutedTopics) {
 			continue
 		}
+		if m.hideAudio && hasAudio(p.Attachments) {
+			continue
+		}
 		out = append(out, p)
 	}
 	return out
+}
+
+func hasAudio(attachments []model.Attachment) bool {
+	for _, a := range attachments {
+		if a.Type == "audio" {
+			return true
+		}
+	}
+	return false
+}
+
+// LoadMoreIfShort loads the next page when the visible posts don't fill the
+// viewport. Paging otherwise only starts from a keypress at the bottom, which
+// never comes when the filters hid most or all of a page.
+func (m FeedModel) LoadMoreIfShort() (FeedModel, tea.Cmd) {
+	if !m.ready || m.fetching || m.viewport.TotalLineCount() > m.viewport.Height {
+		return m, nil
+	}
+	return m.triggerLoadMore()
 }
 
 func (m FeedModel) SetRelaxed(relaxed bool) FeedModel {
@@ -555,12 +582,14 @@ func (m FeedModel) Update(msg tea.Msg) (FeedModel, tea.Cmd) {
 		if mutedChanged {
 			m.mutedTopics = mutedSet(msg.Settings.MutedTopics)
 		}
-		if msg.Settings.FilterNSFW != m.filterNSFW || mutedChanged {
+		if msg.Settings.FilterNSFW != m.filterNSFW || mutedChanged || msg.Settings.HideAudioInFeed != m.hideAudio {
 			m.filterNSFW = msg.Settings.FilterNSFW
+			m.hideAudio = msg.Settings.HideAudioInFeed
 			m.selectedIndex = 0
 			if m.ready {
 				m = m.refreshContent()
 			}
+			return m.LoadMoreIfShort()
 		} else if imagesChanged && m.ready {
 			m = m.refreshContent()
 		}
@@ -703,7 +732,7 @@ func (m FeedModel) Update(msg tea.Msg) (FeedModel, tea.Cmd) {
 				m = m.refreshContent()
 				m = m.ensureSelectedVisible()
 				return m, nil
-			} else if len(m.pendingNew) > 0 && !m.refreshing {
+			} else if m.PendingNewCount() > 0 && !m.refreshing {
 				m.refreshing = true
 				m = m.refreshContent()
 				return m, tea.Tick(feedMergeAnimDelay, func(time.Time) tea.Msg { return mergePendingTickMsg{} })
@@ -809,7 +838,7 @@ func (m FeedModel) Update(msg tea.Msg) (FeedModel, tea.Cmd) {
 				m = m.refreshContent()
 				m = m.ensureSelectedVisible()
 				return m, nil
-			} else if len(m.pendingNew) > 0 && !m.refreshing {
+			} else if m.PendingNewCount() > 0 && !m.refreshing {
 				m.refreshing = true
 				m = m.refreshContent()
 				return m, tea.Tick(feedMergeAnimDelay, func(time.Time) tea.Msg { return mergePendingTickMsg{} })
@@ -922,7 +951,7 @@ func (m FeedModel) buildContent() (string, []int, [][]postImageSlot) {
 		prefix = theme.Subtle.Render("  fetching new posts...") + "\n"
 		startLine = 1
 	}
-	if len(m.posts) == 0 {
+	if len(m.visiblePosts()) == 0 {
 		if m.err != nil {
 			return prefix + theme.Subtle.Render("  couldn't load feed"), nil, nil
 		}

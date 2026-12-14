@@ -231,6 +231,7 @@ type Settings struct {
 	ShowFollowerCount    bool
 	AutoWatchOnReply     bool
 	ShowGuildPostsInFeed bool
+	HideAudioInFeed      bool // the server doesn't filter; the feed hides audio posts itself
 	ColorNicknames       bool // colour cIRC usernames by a hash of the name
 	IconTheme            string
 	FollowedTopics       []string
