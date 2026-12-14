@@ -89,6 +89,9 @@ func Fetch(ctx context.Context, rawURL string) (image.Image, error) {
 	if code, ok := strings.CutPrefix(rawURL, BadgeURLPrefix); ok {
 		return FetchBadgeIcon(ctx, code)
 	}
+	if name, ok := strings.CutPrefix(rawURL, BuiltinURLPrefix); ok {
+		return builtinImage(name)
+	}
 	body, err := fetchBody(ctx, rawURL)
 	if err != nil {
 		return nil, err

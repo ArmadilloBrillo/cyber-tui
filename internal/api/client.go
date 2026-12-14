@@ -128,6 +128,7 @@ type wireAttachment struct {
 	Artist string `json:"artist,omitempty"`
 	Title  string `json:"title,omitempty"`
 	Genre  string `json:"genre,omitempty"`
+	Cover  string `json:"cover,omitempty"`
 }
 
 // wireStyle decodes a message's `style` field, sent as either a single
@@ -1069,6 +1070,7 @@ func wireAttachmentsToModel(ws []wireAttachment) []model.Attachment {
 			Artist: w.Artist,
 			Title:  w.Title,
 			Genre:  w.Genre,
+			Cover:  w.Cover,
 		}
 	}
 	return out

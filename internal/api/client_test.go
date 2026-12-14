@@ -4622,3 +4622,25 @@ func TestHTTPGetJukebox_Query(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPGetJukebox_DecodesCover(t *testing.T) {
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeOKWithCursor(t, w, []any{map[string]any{
+			"id": "p1",
+			"attachments": []any{map[string]any{
+				"type": "audio", "src": "https://latex.gg/share/x.mp3", "origin": "latex",
+				"cover": "https://bunker.cyberspace.online/c.webp",
+			}},
+		}}, "")
+	}))
+	posts, _, err := c.GetJukebox("", "")
+	if err != nil {
+		t.Fatalf("GetJukebox: %v", err)
+	}
+	if len(posts) != 1 || len(posts[0].Attachments) != 1 {
+		t.Fatalf("posts = %#v, want one post with one attachment", posts)
+	}
+	if got := posts[0].Attachments[0].Cover; got != "https://bunker.cyberspace.online/c.webp" {
+		t.Errorf("Cover = %q, want the bunker URL", got)
+	}
+}

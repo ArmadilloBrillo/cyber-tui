@@ -2,6 +2,7 @@ package screens
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -9,7 +10,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/ragnar/cyber-tui/internal/model"
+	"github.com/ragnar/cyber-tui/internal/ui/imgview"
 	"github.com/ragnar/cyber-tui/internal/ui/theme"
+	"github.com/ragnar/cyber-tui/internal/youtube"
 )
 
 // LoadJukeboxMsg asks App to load the first jukebox page for Genre ("" for all).
@@ -406,4 +409,24 @@ func (m JukeboxModel) location() *time.Location {
 		return time.UTC
 	}
 	return m.loc
+}
+
+// youtubeVideoIDRe guards the thumbnail URL: ExtractVideoID accepts any
+// youtu.be/<path>.
+var youtubeVideoIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
+
+// jukeboxCover picks a track's cover image the way the website's coverFor
+// does: the attachment's own cover, else the YouTube thumbnail, else the
+// built-in music note.
+func jukeboxCover(a model.Attachment) string {
+	if a.Cover != "" {
+		return a.Cover
+	}
+	// music.youtube.com is rewritten here rather than in ExtractVideoID,
+	// which also gates /song and the oEmbed lookup.
+	src := strings.Replace(a.Src, "://music.youtube.com/", "://www.youtube.com/", 1)
+	if id, ok := youtube.ExtractVideoID(src); ok && youtubeVideoIDRe.MatchString(id) {
+		return "https://img.youtube.com/vi/" + id + "/mqdefault.jpg"
+	}
+	return imgview.MusicNoteURL
 }
