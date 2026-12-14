@@ -136,7 +136,7 @@ func TestJukebox_CardShowsTrackNotPost(t *testing.T) {
 		}
 		m = m.SetPosts("", []model.Post{trackPost("a1")}, "")
 		view := ansi.Strip(m.View())
-		for _, want := range []string{"Song a1", "Ramones", "punk · from @hal · 3 ↩"} {
+		for _, want := range []string{"Song a1", "Ramones [punk]", "@hal (3 ↩)"} {
 			if !strings.Contains(view, want) {
 				t.Errorf("images=%v: view lacks %q:\n%s", on, want, view)
 			}

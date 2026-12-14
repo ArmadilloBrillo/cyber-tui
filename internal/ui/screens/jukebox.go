@@ -470,13 +470,13 @@ func renderJukeboxCard(p model.Post, selected bool, width int, mode coverMode, r
 			rows = append(rows, cwLabel(ansi.Truncate(p.ContentWarning, textW-4, "…")))
 		}
 		rows = append(rows, jukeboxTitleLines(audio.Title, textW)...)
-		if audio.Artist != "" {
-			rows = append(rows, ansi.Truncate(audio.Artist, textW, "…"))
+		if line := jukeboxArtistLine(audio.Artist, audio.Genre, textW); line != "" {
+			rows = append(rows, line)
 		}
 		if withCover {
 			rows = append(rows, "")
 		}
-		rows = append(rows, jukeboxMetaLine(p, audio.Genre, textW))
+		rows = append(rows, jukeboxMetaLine(p, textW))
 		if withCover {
 			for len(rows) < jukeboxCoverRows {
 				rows = append(rows, "")
@@ -537,20 +537,32 @@ func jukeboxTitleLines(title string, w int) []string {
 	return lines
 }
 
-// jukeboxMetaLine renders "<genre> · from @<author> · <n> ↩", with an
-// [nsfw] tag in front for NSFW posts.
-func jukeboxMetaLine(p model.Post, genre string, w int) string {
-	var parts []string
+// jukeboxArtistLine renders "<artist> [<genre>]", the genre dimmed. The
+// artist is cut first so the genre stays visible; genres are cut at 20.
+func jukeboxArtistLine(artist, genre string, w int) string {
+	var tag string
 	if genre != "" {
-		parts = append(parts, genre)
+		tag = theme.Subtle.Render("[" + ansi.Truncate(genre, 20, "…") + "]")
 	}
-	parts = append(parts, "from @"+p.AuthorUsername)
+	switch {
+	case artist == "":
+		return tag
+	case tag == "":
+		return ansi.Truncate(artist, w, "…")
+	}
+	return ansi.Truncate(artist, w-lipgloss.Width(tag)-1, "…") + " " + tag
+}
+
+// jukeboxMetaLine renders "@<author> (<n> ↩)", with an [nsfw] tag in
+// front for NSFW posts.
+func jukeboxMetaLine(p model.Post, w int) string {
+	meta := "@" + p.AuthorUsername
 	if p.RepliesCount > 0 {
-		parts = append(parts, fmt.Sprintf("%d ↩", p.RepliesCount))
+		meta += fmt.Sprintf(" (%d ↩)", p.RepliesCount)
 	}
 	var tag string
 	if p.IsNSFW {
 		tag = theme.Error.Render("[nsfw]") + " "
 	}
-	return tag + theme.Subtle.Render(ansi.Truncate(strings.Join(parts, " · "), w-lipgloss.Width(tag), "…"))
+	return tag + theme.Subtle.Render(ansi.Truncate(meta, w-lipgloss.Width(tag), "…"))
 }

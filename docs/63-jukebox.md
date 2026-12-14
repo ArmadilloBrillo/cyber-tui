@@ -36,16 +36,18 @@ out; `enter` opens the full post in post detail, where you can reply.
 ╭──────────────────────────────────────────────────╮
 │ [cover, 6 rows]            Merry Christmas (I    │
 │                            Don't Wanna Fight…    │
-│                            Ramones               │
+│                            Ramones [punk]        │
 │                                                  │
-│                            punk · from @hal · 3 ↩│
+│                            @hal (3 ↩)            │
 │                                                  │
 ╰──────────────────────────────────────────────────╯
 ```
 
-- Text: the track title (up to 2 lines, then `…`), the artist, and a meta
-  line `<genre> · from @<author> · <n> ↩` (replies omitted at 0, `[nsfw]`
-  in front for NSFW posts). A revealed content warning adds its `CW:` label
+- Text: the track title (up to 2 lines, then `…`), the artist with the
+  genre dimmed in brackets behind it (`Ramones [punk]`; the artist is cut
+  first so the genre stays visible), and a meta line
+  `@<author> (<n> ↩)` (replies omitted at 0, `[nsfw]` in front for
+  NSFW posts). A revealed content warning adds its `CW:` label
   above the title.
 - The card uses the first audio attachment. A post without one (the API
   filters on audio, so this should not happen) renders as one line: the
