@@ -4438,3 +4438,131 @@ func TestHTTPCreatePost_SendsRepliesDisabled(t *testing.T) {
 		t.Error("returned post.RepliesDisabled = false, want true")
 	}
 }
+
+// --- account state (API v0.9.7) ---
+
+const (
+	msgAccountDeleted  = "Account is deleted"
+	msgDeletionPending = "Account is scheduled for deletion. Sign in again to keep it."
+)
+
+func TestAccountBlocked_Login(t *testing.T) {
+	cases := []struct {
+		code, msg string
+		want      api.AccountState
+	}{
+		{"BANNED", "Account banned", api.AccountBanned},
+		{"FORBIDDEN", msgAccountDeleted, api.AccountDeleted},
+		{"FORBIDDEN", msgDeletionPending, api.AccountDeletionPending},
+	}
+	for _, tc := range cases {
+		c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			writeErr(w, 403, tc.code, tc.msg)
+		}))
+		_, err := c.Login("u@example.com", "pw")
+		state, ok := api.AccountBlocked(err)
+		if !ok || state != tc.want {
+			t.Errorf("%s %q: AccountBlocked = %q, %v; want %q, true", tc.code, tc.msg, state, ok, tc.want)
+		}
+		if !errors.Is(err, api.ErrUnauthorized) {
+			t.Errorf("%s %q: errors.Is(err, ErrUnauthorized) = false, want true", tc.code, tc.msg)
+		}
+	}
+}
+
+func TestAccountBlocked_OrdinaryForbidden(t *testing.T) {
+	refreshCalls := 0
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/auth/refresh" {
+			refreshCalls++
+		}
+		writeErr(w, 403, "FORBIDDEN", "You can only edit your own posts")
+	}))
+	_, _, err := c.GetFeed("")
+	if _, ok := api.AccountBlocked(err); ok {
+		t.Error("ordinary FORBIDDEN reported as account-blocked")
+	}
+	if errors.Is(err, api.ErrUnauthorized) {
+		t.Error("ordinary FORBIDDEN matches ErrUnauthorized")
+	}
+	if refreshCalls != 0 {
+		t.Errorf("refresh called %d times for an ordinary FORBIDDEN, want 0", refreshCalls)
+	}
+}
+
+func TestAccountBlocked_BannedMidSession(t *testing.T) {
+	refreshCalls := 0
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/auth/refresh" {
+			refreshCalls++
+		}
+		writeErr(w, 403, "BANNED", "Account banned")
+	}))
+	_, _, err := c.GetFeed("")
+	if state, ok := api.AccountBlocked(err); !ok || state != api.AccountBanned {
+		t.Errorf("AccountBlocked = %q, %v; want banned, true", state, ok)
+	}
+	if refreshCalls != 0 {
+		t.Errorf("refresh called %d times for BANNED, want 0", refreshCalls)
+	}
+}
+
+func TestAccountBlocked_StartupRefresh(t *testing.T) {
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeErr(w, 403, "BANNED", "Account banned")
+	}))
+	_, err := c.LoginWithRefreshToken("saved")
+	if state, ok := api.AccountBlocked(err); !ok || state != api.AccountBanned {
+		t.Errorf("AccountBlocked = %q, %v; want banned, true", state, ok)
+	}
+}
+
+// An expired idToken turns the first request into a 401; the refresh it
+// triggers is what reports the account state, and that must not be replaced
+// by a plain ErrUnauthorized.
+func TestAccountBlocked_ExpiredTokenThenBlockedRefresh(t *testing.T) {
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/auth/refresh" {
+			writeErr(w, 403, "FORBIDDEN", msgAccountDeleted)
+			return
+		}
+		writeErr(w, 401, "UNAUTHORIZED", "token expired")
+	}))
+	_, _, err := c.GetFeed("")
+	if state, ok := api.AccountBlocked(err); !ok || state != api.AccountDeleted {
+		t.Errorf("AccountBlocked = %q, %v; want deleted, true", state, ok)
+	}
+}
+
+// "Account is deleted" from a regular endpoint can be about someone else's
+// account. Only a refresh that fails the same way makes it the caller's own.
+func TestAccountBlocked_DeletedTargetAccount(t *testing.T) {
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/auth/refresh" {
+			writeOK(t, w, map[string]string{"idToken": "new", "rtdbToken": "rtdb"})
+			return
+		}
+		writeErr(w, 403, "FORBIDDEN", msgAccountDeleted)
+	}))
+	_, _, err := c.GetFeed("")
+	if _, ok := api.AccountBlocked(err); ok {
+		t.Error("another account's deletion reported as the caller's own")
+	}
+	if errors.Is(err, api.ErrUnauthorized) {
+		t.Error("another account's deletion matches ErrUnauthorized")
+	}
+	apiErr, ok := asAPIError(err)
+	if !ok || apiErr.Status != 403 || apiErr.Message != msgAccountDeleted {
+		t.Errorf("err = %v, want the original 403 FORBIDDEN", err)
+	}
+}
+
+func TestAccountBlocked_DeletedConfirmedByRefresh(t *testing.T) {
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeErr(w, 403, "FORBIDDEN", msgAccountDeleted)
+	}))
+	_, _, err := c.GetFeed("")
+	if state, ok := api.AccountBlocked(err); !ok || state != api.AccountDeleted {
+		t.Errorf("AccountBlocked = %q, %v; want deleted, true", state, ok)
+	}
+}

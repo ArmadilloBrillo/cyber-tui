@@ -87,9 +87,20 @@ var mockUsers = []model.User{
 	{ID: "3", Username: "wintermute", DisplayName: "Wintermute", Bio: "i am the one who arranges things"},
 }
 
+// mockBlockedLogins are emails that fail login with an account-state 403, for
+// checking the API v0.9.7 messages by hand in mock mode.
+var mockBlockedLogins = map[string]error{
+	"banned@example.com":   &APIError{Code: "BANNED", Message: "Account banned", Status: 403, Account: AccountBanned},
+	"deleted@example.com":  &APIError{Code: "FORBIDDEN", Message: "Account is deleted", Status: 403, Account: AccountDeleted},
+	"deletion@example.com": &APIError{Code: "FORBIDDEN", Message: "Account is scheduled for deletion. Sign in again to keep it.", Status: 403, Account: AccountDeletionPending},
+}
+
 func (m *MockClient) Login(email, password string) (model.Tokens, error) {
 	if email == "" || password == "" {
 		return model.Tokens{}, fmt.Errorf("email and password required")
+	}
+	if err, ok := mockBlockedLogins[email]; ok {
+		return model.Tokens{}, err
 	}
 	m.tokens = model.Tokens{
 		// threatcrush-disable-next-line secret-generic-credential  literal mock string, not a credential
