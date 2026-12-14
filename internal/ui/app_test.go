@@ -8189,7 +8189,7 @@ func TestJukebox_GenreFilterFlow(t *testing.T) {
 // --- Jukebox cover placeholders ---
 
 func jukeboxCoverSlot(url string) screens.InlineImageSlot {
-	return screens.InlineImageSlot{URL: url, MaxCols: 22, MaxRows: 6, Key: "jukebox:p1:0", NoteOnFail: true}
+	return screens.InlineImageSlot{URL: url, MaxCols: 22, MaxRows: 6, Key: "jukebox:p1:0", Cover: true}
 }
 
 func TestFetchInlineImageCmd_CoverPlaceholders(t *testing.T) {
@@ -8218,7 +8218,7 @@ func TestFetchInlineImageCmd_CoverPlaceholders(t *testing.T) {
 	}
 
 	plain := jukeboxCoverSlot(gone.URL)
-	plain.NoteOnFail = false
+	plain.Cover = false
 	msg = a.fetchInlineImageCmd(plain, "k", 1, nil)().(inlineImageFetchedMsg)
 	if msg.encoded != "" || msg.err == nil {
 		t.Errorf("other screens: encoded=%d bytes err=%v, want no placeholder", len(msg.encoded), msg.err)
@@ -8285,4 +8285,17 @@ func lapseCooldownAndSync(t *testing.T, a *App, key string) {
 		a.inlineImageFailedAt[key] = time.Now().Add(-inlineImageFailureCooldown - time.Second)
 	}
 	a.syncInlineImages()
+}
+
+// Tests run without a terminal, so the cell pixel size is unknown here.
+func TestImageSizeUncertain_OnlySixelWithoutCellSize(t *testing.T) {
+	a := loggedInApp()
+	a.graphicsProtocol = imgview.ProtocolKitty
+	if a.imageSizeUncertain() {
+		t.Error("Kitty fits images in cells; size is never uncertain")
+	}
+	a.graphicsProtocol = imgview.ProtocolSixel
+	if !a.imageSizeUncertain() {
+		t.Error("Sixel without a reported cell size should be uncertain")
+	}
 }

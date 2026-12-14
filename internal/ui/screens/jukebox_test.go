@@ -157,8 +157,8 @@ func TestJukebox_CoverSlot(t *testing.T) {
 		t.Fatalf("slots = %#v, want one cover", slots)
 	}
 	s := slots[0]
-	if s.URL != "https://img.youtube.com/vi/dQw4w9WgXcQ/mqdefault.jpg" || s.ColIndent != 2 || s.MaxCols != 22 || s.MaxRows != 6 || !s.NoteOnFail {
-		t.Errorf("slot = %#v, want the thumbnail at col 2, 22x6, NoteOnFail", s)
+	if s.URL != "https://img.youtube.com/vi/dQw4w9WgXcQ/mqdefault.jpg" || s.ColIndent != 2 || s.MaxCols != 27 || s.MaxRows != 6 || !s.Cover {
+		t.Errorf("slot = %#v, want the thumbnail at col 2, 27x6, Cover", s)
 	}
 }
 
@@ -212,5 +212,19 @@ func TestJukebox_PostWithoutAudio(t *testing.T) {
 	view := ansi.Strip(m.View())
 	if !strings.Contains(view, "no track here") || strings.Contains(view, "second line") {
 		t.Errorf("want a one-line card with the first content line:\n%s", view)
+	}
+}
+
+// Where an image could overflow its box (Sixel without a known cell size),
+// the cover column shows a text note and nothing is fetched.
+func TestJukebox_UncertainImageSize_TextNote(t *testing.T) {
+	m := readyJukebox()
+	m, _ = m.Update(screens.SharedConfigMsg{InlineImagesEnabled: true, ImageSizeUncertain: true})
+	m = m.SetPosts("", []model.Post{trackPost("a1")}, "")
+	if slots := m.VisibleInlineImages(); len(slots) != 0 {
+		t.Errorf("slots = %#v, want none", slots)
+	}
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "▄▄█  ▄▄█") || !strings.Contains(view, "Song a1") {
+		t.Errorf("want the text note beside the track:\n%s", view)
 	}
 }

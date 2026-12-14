@@ -60,6 +60,10 @@ type SharedConfigMsg struct {
 	// session isn't ephemeral (SSH-hosted). Feed and PostDetail should check
 	// only this field; they never need to know about the individual gates.
 	InlineImagesEnabled bool
+	// ImageSizeUncertain is true when images may draw larger than their box:
+	// Sixel draws real pixels, and without the terminal's cell pixel size
+	// the encoder has to guess it. The Jukebox then draws no covers.
+	ImageSizeUncertain bool
 	// Dithering is the user's raw preference (config.Config.Dithering), used
 	// by the settings screen to display/edit the toggle.
 	Dithering    bool

@@ -62,9 +62,11 @@ type InlineImageSlot struct {
 	MaxCols   int
 	MaxRows   int
 	Key       string // stable per post/reply, for placement tracking (Kitty) and caching
-	// NoteOnFail draws a built-in music note when the fetch fails (struck
-	// through on a 404) instead of leaving the slot blank. Jukebox covers only.
-	NoteOnFail bool
+	// Cover marks a Jukebox track cover: it is scaled up to fill its box
+	// (YouTube thumbnails are 320x180, smaller than the box on HiDPI cells),
+	// and a failed fetch draws a built-in music note (struck through on a
+	// 404) instead of leaving the slot blank.
+	Cover bool
 }
 
 // badgeIconCols is the reserved column width for one inline badge icon (a

@@ -48,6 +48,7 @@ type JukeboxModel struct {
 	filterNSFW          bool
 	mutedTopics         map[string]struct{}
 	inlineImagesEnabled bool
+	imageSizeUncertain  bool
 	revealCW            bool
 }
 
@@ -163,6 +164,7 @@ func (m JukeboxModel) Update(msg tea.Msg) (JukeboxModel, tea.Cmd) {
 			m.index = 0
 		}
 		m.inlineImagesEnabled = msg.InlineImagesEnabled
+		m.imageSizeUncertain = msg.ImageSizeUncertain
 		m.revealCW = msg.RevealContentWarnings
 		if m.ready {
 			m = m.refreshContent()
@@ -284,7 +286,7 @@ func (m JukeboxModel) buildContent() (string, []int, [][]postImageSlot) {
 	var out strings.Builder
 	for i, p := range visible {
 		offsets[i] = currentLine
-		rendered, imgSlots := renderJukeboxCard(p, i == m.index, m.width, m.inlineImagesEnabled, m.revealCW)
+		rendered, imgSlots := renderJukeboxCard(p, i == m.index, m.width, m.coverMode(), m.revealCW)
 		postImages[i] = imgSlots
 		out.WriteString(rendered + sep)
 		currentLine += lipgloss.Height(rendered) + lineInc - 1
@@ -306,7 +308,7 @@ func (m JukeboxModel) ensureSelectedVisible() JukeboxModel {
 	if !m.ready || m.index >= len(visible) || m.index >= len(m.itemOffsets) {
 		return m
 	}
-	rendered, _ := renderJukeboxCard(visible[m.index], false, m.width, m.inlineImagesEnabled, m.revealCW)
+	rendered, _ := renderJukeboxCard(visible[m.index], false, m.width, m.coverMode(), m.revealCW)
 	itemStart := m.itemOffsets[m.index]
 	itemHeight := lipgloss.Height(rendered)
 	itemEnd := itemStart + itemHeight - 1
@@ -358,17 +360,17 @@ func (m JukeboxModel) VisibleInlineImages() []InlineImageSlot {
 		}
 		for j, img := range m.postImages[i] {
 			abs := m.itemOffsets[i] + img.Line
-			if abs < top || abs+inlineImageMaxRows > bottom {
+			if abs < top || abs+jukeboxCoverRows > bottom {
 				continue
 			}
 			slots = append(slots, InlineImageSlot{
-				URL:        img.URL,
-				Row:        abs - top,
-				ColIndent:  2,
-				MaxCols:    jukeboxCoverCols - 2, // margin: sixel may draw wider than asked
-				MaxRows:    inlineImageEncodeMaxRows,
-				Key:        fmt.Sprintf("jukebox:%s:%d", p.ID, j),
-				NoteOnFail: true,
+				URL:       img.URL,
+				Row:       abs - top,
+				ColIndent: 2,
+				MaxCols:   jukeboxCoverCols,
+				MaxRows:   jukeboxCoverRows,
+				Key:       fmt.Sprintf("jukebox:%s:%d", p.ID, j),
+				Cover:     true,
 			})
 		}
 	}
@@ -397,10 +399,43 @@ func jukeboxCover(a model.Attachment) string {
 	return imgview.MusicNoteURL
 }
 
+// coverMode picks what fills a card's cover column.
+type coverMode int
+
 const (
-	// jukeboxCoverCols fits a 16:9 cover at inlineImageEncodeMaxRows rows
-	// (about 21 columns with 2:1 cells).
-	jukeboxCoverCols = 24
+	coverNone  coverMode = iota // text-only card
+	coverImage                  // fetched cover image
+	coverText                   // text-art note: images on, but their size is uncertain
+)
+
+func (m JukeboxModel) coverMode() coverMode {
+	switch {
+	case !m.inlineImagesEnabled:
+		return coverNone
+	case m.imageSizeUncertain:
+		return coverText
+	}
+	return coverImage
+}
+
+// jukeboxNoteArt stands in for a cover where images could overflow their box.
+var jukeboxNoteArt = []string{
+	"  █▀▀▀▀█",
+	"  █    █",
+	"  █    █",
+	"▄▄█  ▄▄█",
+	"▀▀▀  ▀▀▀",
+}
+
+const (
+	// jukeboxCoverRows is the card's inner height with a cover column. No
+	// spare rows: covers are drawn only where their size is exact
+	// (Kitty/iTerm2 fit in cells; Sixel only with a known cell size).
+	jukeboxCoverRows = 6
+	// jukeboxCoverCols lets a 16:9 cover reach jukeboxCoverRows rows on cells
+	// up to 2.4:1 (height:width); Ghostty's are about 2.2:1. On squarer cells
+	// the cover is row-bound and narrower.
+	jukeboxCoverCols = 27
 	jukeboxCoverGap  = 2
 	// jukeboxMinCoverWidth is the narrowest terminal that still leaves a
 	// readable text column beside the cover.
@@ -409,9 +444,9 @@ const (
 
 // renderJukeboxCard renders a post as a track card like the website's
 // Jukebox: cover, title, artist and a meta line, but no post content. With
-// a cover the card is a fixed inlineImageMaxRows tall, the band
+// a cover column the card is a fixed jukeboxCoverRows tall, the band
 // VisibleInlineImages requires.
-func renderJukeboxCard(p model.Post, selected bool, width int, imagesOn, revealCW bool) (string, []postImageSlot) {
+func renderJukeboxCard(p model.Post, selected bool, width int, mode coverMode, revealCW bool) (string, []postImageSlot) {
 	inner := max(width-4, 1)
 	var rows []string
 	var slots []postImageSlot
@@ -426,7 +461,7 @@ func renderJukeboxCard(p model.Post, selected bool, width int, imagesOn, revealC
 		}
 		rows = []string{ansi.Truncate(label, inner, "…")}
 	default:
-		withCover := imagesOn && width >= jukeboxMinCoverWidth
+		withCover := mode != coverNone && width >= jukeboxMinCoverWidth
 		textW := inner
 		if withCover {
 			textW = inner - jukeboxCoverCols - jukeboxCoverGap
@@ -443,14 +478,15 @@ func renderJukeboxCard(p model.Post, selected bool, width int, imagesOn, revealC
 		}
 		rows = append(rows, jukeboxMetaLine(p, audio.Genre, textW))
 		if withCover {
-			pad := strings.Repeat(" ", jukeboxCoverCols+jukeboxCoverGap)
-			for len(rows) < inlineImageMaxRows {
+			for len(rows) < jukeboxCoverRows {
 				rows = append(rows, "")
 			}
 			for i := range rows {
-				rows[i] = pad + rows[i]
+				rows[i] = jukeboxCoverCell(mode, i) + rows[i]
 			}
-			slots = []postImageSlot{{URL: jukeboxCover(audio), Line: 1}}
+			if mode == coverImage {
+				slots = []postImageSlot{{URL: jukeboxCover(audio), Line: 1}}
+			}
 		}
 	}
 	style := theme.Border
@@ -461,6 +497,18 @@ func renderJukeboxCard(p model.Post, selected bool, width int, imagesOn, revealC
 		style = style.Width(width - 2)
 	}
 	return style.Render(strings.Join(rows, "\n")), slots
+}
+
+// jukeboxCoverCell returns row i of the cover column plus the gap: blank
+// space for an image to be drawn over, or a line of the centred note art.
+func jukeboxCoverCell(mode coverMode, i int) string {
+	cell := ""
+	top := (jukeboxCoverRows - len(jukeboxNoteArt)) / 2
+	if mode == coverText && i >= top && i-top < len(jukeboxNoteArt) {
+		art := jukeboxNoteArt[i-top]
+		cell = strings.Repeat(" ", (jukeboxCoverCols-lipgloss.Width(jukeboxNoteArt[0]))/2) + theme.Subtle.Render(art)
+	}
+	return cell + strings.Repeat(" ", jukeboxCoverCols+jukeboxCoverGap-lipgloss.Width(cell))
 }
 
 func firstAudio(atts []model.Attachment) (model.Attachment, bool) {

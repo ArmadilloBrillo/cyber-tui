@@ -1119,7 +1119,7 @@ func (a App) updateAll(msg tea.Msg) App {
 // Call this whenever loc, relaxed, or dimensions change outside of a
 // WindowSizeMsg (e.g. after login, timezone change, or density toggle).
 func (a *App) broadcastConfig() {
-	msg := screens.SharedConfigMsg{Width: a.layout.ContentWidth(a.width), Height: a.height, Loc: a.loc, Relaxed: a.relaxed, Settings: a.settings, WanderLust: a.wanderLust, FeedManualRefreshOnly: a.feedManualRefreshOnly, TypingIndicatorsEnabled: a.typingIndicatorsEnabled, DesktopNotifications: a.desktopNotifications, KeywordAlerts: a.keywordAlerts, ShowGlobeTab: a.showGlobeTab, ShowJukeboxTab: a.showJukeboxTab, MaxThreadDepth: a.maxThreadDepth, Timezone: a.timezone, ImageViewer: a.imageViewer, GraphicsProtocol: a.graphicsProtocolName, InlineImages: a.inlineImages, InlineImagesEnabled: a.canInlineImages(), Dithering: a.dithering, OwnGuildSlug: a.currentUser.GuildSlug, OwnApprenticeSlugs: a.ownApprenticeSlugs, HardBreakKey: a.hardBreakKey, RevealContentWarnings: a.revealContentWarnings, DebugLog: a.debugLog, ConfirmExit: a.confirmExit}
+	msg := screens.SharedConfigMsg{Width: a.layout.ContentWidth(a.width), Height: a.height, Loc: a.loc, Relaxed: a.relaxed, Settings: a.settings, WanderLust: a.wanderLust, FeedManualRefreshOnly: a.feedManualRefreshOnly, TypingIndicatorsEnabled: a.typingIndicatorsEnabled, DesktopNotifications: a.desktopNotifications, KeywordAlerts: a.keywordAlerts, ShowGlobeTab: a.showGlobeTab, ShowJukeboxTab: a.showJukeboxTab, MaxThreadDepth: a.maxThreadDepth, Timezone: a.timezone, ImageViewer: a.imageViewer, GraphicsProtocol: a.graphicsProtocolName, InlineImages: a.inlineImages, InlineImagesEnabled: a.canInlineImages(), ImageSizeUncertain: a.imageSizeUncertain(), Dithering: a.dithering, OwnGuildSlug: a.currentUser.GuildSlug, OwnApprenticeSlugs: a.ownApprenticeSlugs, HardBreakKey: a.hardBreakKey, RevealContentWarnings: a.revealContentWarnings, DebugLog: a.debugLog, ConfirmExit: a.confirmExit}
 	*a = a.updateAll(msg)
 }
 
@@ -3628,6 +3628,16 @@ func (a *App) canInlineImages() bool {
 		a.imageViewer != "browser"
 }
 
+// imageSizeUncertain reports whether Sixel images would be sized from the
+// assumed cell size (imgview.EffectiveCellPx) and so could overflow their box.
+func (a *App) imageSizeUncertain() bool {
+	if a.graphicsProtocol != imgview.ProtocolSixel {
+		return false
+	}
+	_, _, ok := imgview.TerminalCellPixelSize(int(os.Stdout.Fd()))
+	return !ok
+}
+
 // ditheringEnabled reports whether images encoded for the terminal should
 // have the RasterImage-style duotone dither effect applied (see Dither):
 // the user's Dithering preference is on, gated by the same imageViewer
@@ -4067,7 +4077,7 @@ func (a *App) syncInlineImages() tea.Cmd {
 		if _, cached := a.inlineImageCache[key]; cached {
 			a.touchInlineImageCache(key)
 			// A cached placeholder for a failed fetch is retried once the
-			// cooldown lapses (InlineImageSlot.NoteOnFail).
+			// cooldown lapses (InlineImageSlot.Cover).
 			if failedAt, failed := a.inlineImageFailedAt[key]; !failed || time.Since(failedAt) < inlineImageFailureCooldown {
 				continue
 			}
@@ -4120,7 +4130,7 @@ func (a App) fetchInlineImageCmd(slot screens.InlineImageSlot, key string, place
 	maxCols, maxRows := slot.MaxCols, slot.MaxRows
 	url := slot.URL
 	slotKey := slot.Key
-	noteOnFail := slot.NoteOnFail
+	cover := slot.Cover
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -4129,7 +4139,7 @@ func (a App) fetchInlineImageCmd(slot screens.InlineImageSlot, key string, place
 		// after the cooldown; a 404 is final, so its struck note is not.
 		var fetchErr error
 		if err != nil {
-			if !noteOnFail {
+			if !cover {
 				return inlineImageFetchedMsg{key: key, err: err}
 			}
 			note := imgview.MusicNoteURL
@@ -4148,11 +4158,11 @@ func (a App) fetchInlineImageCmd(slot screens.InlineImageSlot, key string, place
 		cellW, cellH, _ := imgview.TerminalCellPixelSize(int(os.Stdout.Fd()))
 		switch proto {
 		case imgview.ProtocolITerm2:
-			encoded, _, rows, err = imgview.EncodeITerm2(img, maxCols, maxRows, cellW, cellH, false, ditherOpts)
+			encoded, _, rows, err = imgview.EncodeITerm2(img, maxCols, maxRows, cellW, cellH, cover, ditherOpts)
 		case imgview.ProtocolSixel:
-			encoded, _, rows, err = imgview.EncodeSixel(img, maxCols, maxRows, cellW, cellH, false, ditherOpts)
+			encoded, _, rows, err = imgview.EncodeSixel(img, maxCols, maxRows, cellW, cellH, cover, ditherOpts)
 		case imgview.ProtocolKitty:
-			encoded, _, rows, err = imgview.EncodeKitty(img, maxCols, maxRows, cellW, cellH, placementID, false, ditherOpts)
+			encoded, _, rows, err = imgview.EncodeKitty(img, maxCols, maxRows, cellW, cellH, placementID, cover, ditherOpts)
 		default:
 			err = fmt.Errorf("inline images: unsupported protocol %v", proto)
 		}
@@ -4202,7 +4212,7 @@ func (a *App) handleInlineImageFetched(msg tea.Msg) (*App, tea.Cmd, bool) {
 	} else {
 		delete(a.inlineImageFailedAt, m.key)
 	}
-	// A failed fetch can still carry a placeholder (InlineImageSlot.NoteOnFail).
+	// A failed fetch can still carry a placeholder (InlineImageSlot.Cover).
 	if m.encoded == "" {
 		return a, nil, true
 	}
