@@ -4,8 +4,10 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/bubbles/viewport"
 	"github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -15,6 +17,21 @@ import (
 	"github.com/ragnar/cyber-tui/internal/ui/theme"
 	"github.com/ragnar/cyber-tui/internal/ui/urlutil"
 )
+
+// newViewport is viewport.New limited to the documented scroll keys. The
+// bubbles default key map also pages on f, space, b, d, u, ctrl+d and ctrl+u;
+// screens pass the keys they don't handle to their viewport, so those
+// scrolled the view without moving the selection.
+func newViewport(width, height int) viewport.Model {
+	vp := viewport.New(width, height)
+	vp.KeyMap = viewport.KeyMap{
+		PageDown: key.NewBinding(key.WithKeys("pgdown")),
+		PageUp:   key.NewBinding(key.WithKeys("pgup")),
+		Down:     key.NewBinding(key.WithKeys("down", "j")),
+		Up:       key.NewBinding(key.WithKeys("up", "k")),
+	}
+	return vp
+}
 
 // pageJumpItems is how many rows a PgUp/PgDn press moves a card-list cursor
 // (feed, bookmarks, guilds, notifications, topics, journal, chatrooms/cmail

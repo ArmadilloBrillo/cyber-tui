@@ -1269,8 +1269,8 @@ func (m ChatroomsModel) updateInner(msg tea.Msg) (ChatroomsModel, tea.Cmd) {
 		listH := msg.Height - theme.ChromeHeight
 		msgW, _ := m.panelWidths()
 		if !m.ready {
-			m.listVP = viewport.New(msg.Width, listH)
-			m.viewport = viewport.New(msgW, m.viewportHeight())
+			m.listVP = newViewport(msg.Width, listH)
+			m.viewport = newViewport(msgW, m.viewportHeight())
 			m.listVP.SetContent(m.renderRoomCards())
 			m.ready = true
 		} else {

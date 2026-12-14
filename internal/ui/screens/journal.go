@@ -259,7 +259,7 @@ func (m JournalModel) Update(msg tea.Msg) (JournalModel, tea.Cmd) {
 		}
 		m.topicsInput.Width = innerW
 		if !m.ready {
-			m.viewport = viewport.New(msg.Width, m.viewportHeight())
+			m.viewport = newViewport(msg.Width, m.viewportHeight())
 			m = m.refreshContent()
 			m.ready = true
 		} else {
