@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -77,8 +78,8 @@ func TestTabIndex_Notifs(t *testing.T) {
 func TestTabIndex_Profile(t *testing.T) {
 	a := loggedInApp()
 	a.active = screenProfile
-	if got := tabIndexOf(a); got != 8 {
-		t.Errorf("expected 8, got %d", got)
+	if got := tabIndexOf(a); got != 9 {
+		t.Errorf("expected 9, got %d", got)
 	}
 }
 
@@ -123,9 +124,9 @@ func TestNavigateTab_RightFromGuilds_GoesToTopics(t *testing.T) {
 func TestNavigateTab_CyclesAllTabsRight(t *testing.T) {
 	a := loggedInApp()
 	a.active = screenFeed
-	// visibleTabs order: feed, notifications, c-mail, circ, journal, bookmarks, guilds, topics, profile, settings, globe
+	// visibleTabs order: feed, notifications, c-mail, circ, jukebox, journal, bookmarks, guilds, topics, profile, settings, globe
 	// (search is hidden — reachable only via "g s"/"/", never by cycling; see navigateTabBy)
-	expected := []screen{screenNotifications, screenCMail, screenChatrooms, screenJournal, screenBookmarks, screenGuilds, screenTopics, screenProfile, screenSettings, screenGlobe, screenFeed}
+	expected := []screen{screenNotifications, screenCMail, screenChatrooms, screenJukebox, screenJournal, screenBookmarks, screenGuilds, screenTopics, screenProfile, screenSettings, screenGlobe, screenFeed}
 	for i, want := range expected {
 		a, _ = navigateTabBy(a, +1)
 		if a.active != want {
@@ -137,9 +138,9 @@ func TestNavigateTab_CyclesAllTabsRight(t *testing.T) {
 func TestNavigateTab_CyclesAllTabsLeft(t *testing.T) {
 	a := loggedInApp()
 	a.active = screenFeed
-	// visibleTabs order: feed, notifications, c-mail, circ, journal, bookmarks, guilds, topics, profile, settings, globe
+	// visibleTabs order: feed, notifications, c-mail, circ, jukebox, journal, bookmarks, guilds, topics, profile, settings, globe
 	// (search is hidden — reachable only via "g s"/"/", never by cycling; see navigateTabBy)
-	expected := []screen{screenGlobe, screenSettings, screenProfile, screenTopics, screenGuilds, screenBookmarks, screenJournal, screenChatrooms, screenCMail, screenNotifications, screenFeed}
+	expected := []screen{screenGlobe, screenSettings, screenProfile, screenTopics, screenGuilds, screenBookmarks, screenJournal, screenJukebox, screenChatrooms, screenCMail, screenNotifications, screenFeed}
 	for i, want := range expected {
 		a, _ = navigateTabBy(a, -1)
 		if a.active != want {
@@ -504,18 +505,18 @@ func TestHandleKeys_Leader_NotArmed_WhileInputFocused(t *testing.T) {
 	}
 }
 
-func TestHandleKeys_Leader_NumericAliasAndLeaderAgree(t *testing.T) {
-	// "1" through "9" and their equivalent "g"+mnemonic chord must land on
-	// the same screen.
-	for i, tab := range menuTabs[:9] {
+// Number keys are off (numberKeysEnabled); every tab stays reachable by its
+// "g"+mnemonic chord.
+func TestHandleKeys_NumberKeysOff_LeaderReachesEveryTab(t *testing.T) {
+	for i := range 9 {
 		num := string(rune('1' + i))
 		a := loggedInApp()
 		a.active = screenProfile
-		a2, _, _ := a.handleKeys(keyMsg(num))
-		if a2.active != tab.s {
-			t.Errorf("key %q: expected %v, got %v", num, tab.s, a2.active)
+		if a2, _, _ := a.handleKeys(keyMsg(num)); a2.active != screenProfile {
+			t.Errorf("key %q switched to %v; number keys should be off", num, a2.active)
 		}
-
+	}
+	for _, tab := range menuTabs {
 		b := loggedInApp()
 		b.active = screenProfile
 		b2, _, _ := b.handleKeys(keyMsg("g"))
@@ -1342,7 +1343,9 @@ func TestTabIndexOf_PostDetail_AnchorsOnOriginNotFeed(t *testing.T) {
 	a := openPostFrom(loggedInApp(), screenBookmarks)
 
 	got := tabIndexOf(a)
-	want := tabIndexOf(App{active: screenBookmarks})
+	b := loggedInApp()
+	b.active = screenBookmarks
+	want := tabIndexOf(b)
 	if got != want {
 		t.Errorf("tabIndexOf(PostDetail from Bookmarks) = %d, want %d (Bookmarks' own position)", got, want)
 	}
@@ -8020,5 +8023,163 @@ func TestScanPeekedPosts_SkipsHiddenAudioPost(t *testing.T) {
 	m, _ = m.(App).Update(feedPeekMsg{posts: []model.Post{hiddenAudioPost("p2", "cyberdeck mixtape")}})
 	if n := m.(App).notifications.UnreadCount(); n != 0 {
 		t.Errorf("keyword alert fired for a post the feed hides: unread = %d, want 0", n)
+	}
+}
+
+// Settings reach screens through broadcastConfig, which drops screen cmds.
+// Turning on hideAudioInFeed over a short feed must still load the next page,
+// and must not leave the feed stuck in "loading more".
+func TestHideAudioInFeed_SettingChange_LoadsNextPage(t *testing.T) {
+	a := loggedInApp()
+	a.ephemeral = true
+	a.settingsLoaded = true
+	a.feed, _ = a.feed.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	posts := make([]model.Post, 30)
+	for i := range posts {
+		posts[i] = hiddenAudioPost(strconv.Itoa(i), "track")
+	}
+	a.feed = a.feed.SetPosts(posts, "c1") // a full screen while the setting is off
+
+	m, cmd := a.Update(settingsLoadedMsg{settings: model.Settings{HideAudioInFeed: true}})
+	if !cmdYields[screens.LoadMoreFeedMsg](cmd) {
+		t.Fatal("turning on hideAudioInFeed over a short feed did not load the next page")
+	}
+	// The next page arrives and is hidden too; the feed must keep loading,
+	// not stay stuck in "loading more".
+	_, cmd = m.(App).Update(feedPageMsg{posts: []model.Post{hiddenAudioPost("x", "y")}, cursor: "c2"})
+	if !cmdYields[screens.LoadMoreFeedMsg](cmd) {
+		t.Error("after a hidden page arrived the feed did not load the next one")
+	}
+}
+
+// cmdYields reports whether running cmd (recursing into batches, skipping
+// ticks) produces a message of type T. Also used just to run a batch's
+// quick cmds (T = struct{}).
+func cmdYields[T any](cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	select {
+	case msg := <-done:
+		if _, ok := msg.(T); ok {
+			return true
+		}
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range batch {
+				if cmdYields[T](c) {
+					return true
+				}
+			}
+		}
+	case <-time.After(100 * time.Millisecond):
+	}
+	return false
+}
+
+// --- Jukebox tab ---
+
+func TestJukeboxTab_ShownByDefault_AfterCirc(t *testing.T) {
+	a := newTestApp()
+	if !a.showJukeboxTab {
+		t.Error("NewApp should show the Jukebox tab by default")
+	}
+	for i, tab := range menuTabs {
+		if tab.s == screenChatrooms && (i+1 >= len(menuTabs) || menuTabs[i+1].s != screenJukebox || menuTabs[i+2].s != screenJournal) {
+			t.Error("Jukebox must sit between circ and journal")
+		}
+	}
+}
+
+func TestJukeboxTab_Hidden(t *testing.T) {
+	a := loggedInApp()
+	a.showJukeboxTab = false
+	for _, tab := range visibleTabs(&a) {
+		if tab.s == screenJukebox {
+			t.Error("hidden Jukebox tab is still in visibleTabs")
+		}
+	}
+	a2, _, _ := a.handleKeys(keyMsg("g"))
+	if a3, _, _ := a2.handleKeys(keyMsg("k")); a3.active == screenJukebox {
+		t.Error("'g k' opened the hidden Jukebox tab")
+	}
+	for _, r := range leaderRows(a, func(k, d string) string { return k + " " + d }) {
+		if strings.Contains(r, "jukebox") {
+			t.Error("help legend lists the hidden Jukebox tab")
+		}
+	}
+}
+
+func TestJukeboxTab_SettingPersists(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if err := config.Save(config.Config{}); err != nil {
+		t.Fatalf("config.Save: %v", err)
+	}
+	a := loggedInApp()
+	a.settingsLoaded = true
+	m, cmd := a.Update(screens.SaveSettingsMsg{Settings: a.settings, Prefs: screens.LocalPrefs{ShowJukeboxTab: false, ShowGlobeTab: true}})
+	m, cmd = m.(App).Update(cmd())
+	cmdYields[struct{}](cmd) // runs the config save; the notify timer is skipped
+	if m.(App).showJukeboxTab {
+		t.Error("showJukeboxTab still true after saving it off")
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if !cfg.HideJukeboxTab {
+		t.Error("config HideJukeboxTab not saved")
+	}
+}
+
+type jukeboxSpyClient struct {
+	*api.MockClient
+	genres []string
+}
+
+func (c *jukeboxSpyClient) GetJukebox(genre, cursor string) ([]model.Post, string, error) {
+	c.genres = append(c.genres, genre)
+	return []model.Post{hiddenAudioPost("j-"+genre, "track")}, "", nil
+}
+
+func TestJukebox_GenreFilterFlow(t *testing.T) {
+	spy := &jukeboxSpyClient{MockClient: api.NewMockClient()}
+	a := NewApp(spy)
+	a.active = screenFeed
+	a.ephemeral = true
+	m, _ := a.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+
+	// g k opens the tab and loads the first page (all genres).
+	m, _ = m.(App).Update(keyMsg("g"))
+	m, cmd := m.(App).Update(keyMsg("k"))
+	if m.(App).active != screenJukebox {
+		t.Fatalf("active = %v, want screenJukebox", m.(App).active)
+	}
+	m, _ = m.(App).Update(cmd())
+
+	// f opens the genre prompt; typed letters go to the prompt, not to global keys.
+	m, cmd = m.(App).Update(keyMsg("f"))
+	m, _ = m.(App).Update(cmd())
+	if !m.(App).genrePromptOpen {
+		t.Fatal("f did not open the genre prompt")
+	}
+	for _, r := range "techno" {
+		m, _ = m.(App).Update(keyMsg(string(r)))
+	}
+	if m.(App).themePickerOpen {
+		t.Error("typing 't' in the genre prompt opened the theme picker")
+	}
+	m, cmd = m.(App).Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.(App).genrePromptOpen {
+		t.Error("enter did not close the genre prompt")
+	}
+	m, _ = m.(App).Update(cmd())
+
+	if want := []string{"", "techno"}; !slices.Equal(spy.genres, want) {
+		t.Errorf("GetJukebox genres = %q, want %q", spy.genres, want)
+	}
+	if view := ansi.Strip(m.(App).jukebox.View()); !strings.Contains(view, "genre: techno") {
+		t.Errorf("jukebox view does not show the active genre:\n%s", view)
 	}
 }

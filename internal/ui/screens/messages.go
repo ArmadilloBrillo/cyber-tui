@@ -93,6 +93,8 @@ type SharedConfigMsg struct {
 	// settings screen to display/edit the toggle. Consumed directly by App's
 	// visibleTabs/leaderRows (layout.go), not by any screen.
 	ShowGlobeTab bool
+	// ShowJukeboxTab is the same for the Jukebox tab (config HideJukeboxTab).
+	ShowJukeboxTab bool
 	// KeywordAlerts is the user's raw preference (config.Config.KeywordAlerts),
 	// used by the settings screen to display/edit the list and by every
 	// content-scanning hook (cIRC, C-Mail, feed, replies) to know what to

@@ -4595,3 +4595,30 @@ func TestHTTPSettings_HideAudioInFeed_RoundTrips(t *testing.T) {
 		t.Errorf("PATCH body hideAudioInFeed = %v, want true sent back untouched", gotBody["hideAudioInFeed"])
 	}
 }
+
+func TestHTTPGetJukebox_Query(t *testing.T) {
+	cases := []struct {
+		genre, cursor string
+		want          string
+	}{
+		{"", "", "audio=1&limit=20"},
+		{"  ambient ", "", "genre=ambient&limit=20"},
+		{"R&B", "c1", "cursor=c1&genre=R%26B&limit=20"},
+	}
+	for _, tc := range cases {
+		var gotQuery string
+		c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotQuery = r.URL.Query().Encode()
+			if r.URL.Path != "/v1/posts" {
+				t.Errorf("path = %s, want /v1/posts", r.URL.Path)
+			}
+			writeOKWithCursor(t, w, []any{}, "")
+		}))
+		if _, _, err := c.GetJukebox(tc.genre, tc.cursor); err != nil {
+			t.Fatalf("GetJukebox(%q, %q): %v", tc.genre, tc.cursor, err)
+		}
+		if gotQuery != tc.want {
+			t.Errorf("GetJukebox(%q, %q) query = %q, want %q", tc.genre, tc.cursor, gotQuery, tc.want)
+		}
+	}
+}

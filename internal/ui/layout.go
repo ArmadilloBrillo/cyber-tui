@@ -87,6 +87,8 @@ func compositeOverlays(l modalRenderer, a *App, base string) string {
 		return overlayCenter(base, l.renderAttachURLPrompt(*a), a.width, a.height)
 	case a.songPromptOpen:
 		return overlayCenter(base, l.renderSongPrompt(*a), a.width, a.height)
+	case a.genrePromptOpen:
+		return overlayCenter(base, a.genrePrompt.View(), a.width, a.height)
 	case a.eventPromptOpen:
 		return overlayCenter(base, l.renderEventPrompt(*a), a.width, a.height)
 	case a.keywordEditorOpen:
@@ -424,7 +426,7 @@ type navTab struct {
 
 // menuTabs is the ordered list of navigable screens — the single source of
 // truth for tab-bar rendering, the "1"-"9" numeric aliases (the first 9
-// entries, by index), and the "g"+mnemonic leader-key chords (all entries,
+// entries, by index; currently off, see numberKeysEnabled), and the "g"+mnemonic leader-key chords (all entries,
 // via their mnemonic rune). Keeping all three derived from this one slice is
 // what keeps them from drifting apart. mnemonic must
 // be a rune that appears in label, since the tab bar renders it highlighted
@@ -434,6 +436,7 @@ var menuTabs = []navTab{
 	{label: "notifications", mnemonic: 'n', s: screenNotifications},
 	{label: "c-mail", mnemonic: 'm', s: screenCMail},
 	{label: "circ", mnemonic: 'i', s: screenChatrooms},
+	{label: "jukebox", mnemonic: 'k', s: screenJukebox},
 	{label: "journal", mnemonic: 'j', s: screenJournal},
 	{label: "bookmarks", mnemonic: 'b', s: screenBookmarks},
 	{label: "guilds", mnemonic: 'g', s: screenGuilds},
@@ -446,14 +449,14 @@ var menuTabs = []navTab{
 
 // visibleTabs returns the menuTabs entries shown on the tab bar/nav sidebar
 // and reachable by arrow-key cycling — i.e. everything except hidden entries
-// and, when the user has hidden it via Settings, Globe (a.showGlobeTab).
+// and the tabs the user hid in Settings (tabHidden).
 func visibleTabs(a *App) []navTab {
 	out := make([]navTab, 0, len(menuTabs))
 	for _, t := range menuTabs {
 		if t.hidden {
 			continue
 		}
-		if t.s == screenGlobe && !a.showGlobeTab {
+		if tabHidden(a, t.s) {
 			continue
 		}
 		out = append(out, t)
@@ -595,9 +598,8 @@ func tabIndexOf(a App) int {
 }
 
 // screenForNumber resolves a "1"-"9" key to its menuTabs entry, by index.
-// Only the first 9 of menuTabs' 11 entries have a numeric alias; Search and
-// Settings are reachable only via the "g"+mnemonic leader chord (see
-// screenForMnemonic) or, for Search, "/".
+// Only the first 9 of menuTabs' entries have a numeric alias. Unused while
+// numberKeysEnabled is false.
 func screenForNumber(key string) (screen, bool) {
 	if len(key) != 1 || key[0] < '1' || key[0] > '9' {
 		return 0, false
@@ -637,13 +639,18 @@ func splitMnemonic(label string, mnemonic rune) (before, ch, after string) {
 	return label[:idx], label[idx : idx+n], label[idx+n:]
 }
 
+// tabHidden reports whether the user hid tab s in Settings (Globe, Jukebox).
+func tabHidden(a *App, s screen) bool {
+	return (s == screenGlobe && !a.showGlobeTab) || (s == screenJukebox && !a.showJukeboxTab)
+}
+
 // leaderRows formats every "g"+mnemonic chord as a help-modal row via row
 // (see TabsLayout's renderHelpModal), derived from menuTabs so
 // the help text can never drift from what the leader key actually does.
 func leaderRows(a App, row func(key, desc string) string) []string {
 	rows := make([]string, 0, len(menuTabs))
 	for _, t := range menuTabs {
-		if t.s == screenGlobe && !a.showGlobeTab {
+		if tabHidden(&a, t.s) {
 			continue
 		}
 		rows = append(rows, row("g "+string(t.mnemonic), t.label))
@@ -747,6 +754,12 @@ func activateScreen(a App, s screen) (App, tea.Cmd) {
 			return a, a.loadTopicsCmd()
 		}
 		return a, nil
+	case screenJukebox:
+		if !a.jukebox.IsLoaded() {
+			a.jukebox = a.jukebox.SetFetching("")
+			return a, a.loadJukeboxCmd("")
+		}
+		return a, nil
 	case screenJournal:
 		a.journal = a.journal.SetFetching()
 		return a, a.loadJournalCmd()
@@ -812,6 +825,8 @@ func delegateScreenUpdate(msg tea.Msg, a *App) tea.Cmd {
 		a.guilds, cmd = a.guilds.Update(msg)
 	case screenTopics:
 		a.topics, cmd = a.topics.Update(msg)
+	case screenJukebox:
+		a.jukebox, cmd = a.jukebox.Update(msg)
 	case screenJournal:
 		a.journal, cmd = a.journal.Update(msg)
 	case screenSearch:

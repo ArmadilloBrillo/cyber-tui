@@ -53,15 +53,21 @@ func (l TabsLayout) InlineImageSlots(a App) ([]screens.InlineImageSlot, int, int
 	return a.activeInlineImageSlots(), 3, 1, a.activeSelectionKey()
 }
 
+// numberKeysEnabled turns the "1"-"9" tab aliases on. Off since the Jukebox
+// tab: they map by position in menuTabs, so inserting a tab shifts every
+// number after it, and they never covered all tabs anyway. Kept switchable
+// rather than removed.
+const numberKeysEnabled = false
+
 // HandleNav processes navigation key presses for the tabs layout: the "1"-"9"
-// numeric aliases and left/right arrow tab cycling. The "g"+mnemonic leader
+// numeric aliases (when numberKeysEnabled) and left/right arrow tab cycling. The "g"+mnemonic leader
 // chords are handled globally in app.go's handleKeys, ahead of HandleNav,
 // since they apply identically regardless of which layout is active.
 func (l TabsLayout) HandleNav(msg tea.KeyMsg, a App) (App, tea.Cmd, bool) {
 	if a.active == screenLogin {
 		return a, nil, false
 	}
-	if s, ok := screenForNumber(msg.String()); ok {
+	if s, ok := screenForNumber(msg.String()); numberKeysEnabled && ok {
 		var cmd tea.Cmd
 		a, cmd = activateScreen(a, s)
 		return a, cmd, true
@@ -217,6 +223,8 @@ func (l TabsLayout) renderActiveScreen(a *App) string {
 		return a.guilds.View()
 	case screenTopics:
 		return a.topics.View()
+	case screenJukebox:
+		return a.jukebox.View()
 	case screenJournal:
 		return a.journal.View()
 	case screenSearch:
@@ -416,6 +424,8 @@ func (l TabsLayout) screenHints(a *App) []hint {
 			return []hint{{"↑↓", "navigate"}, {"enter", "open"}, {"esc", "back"}, more}
 		}
 		return []hint{{"↑↓", "navigate"}, {"enter", "browse"}, {"m", "mute"}, {"f", "filter"}, {"esc", "back"}, more}
+	case screenJukebox:
+		return []hint{{"↑↓", "navigate"}, {"enter", "open"}, {"o", "open track"}, {"f", "genre"}, more}
 	case screenSearch:
 		if a.search.InputFocused() {
 			return []hint{{"enter", "search"}}
@@ -550,10 +560,11 @@ func (l TabsLayout) helpLines(a App) []string {
 		return lipgloss.JoinHorizontal(lipgloss.Top, k, d.Render(desc))
 	}
 
-	globalRows := append([]string{
-		sectionStyle.Render("global"),
-		row("1-9", "feed · notifs · c-mail · circ · journal · bookmarks · guilds · topics · profile"),
-	}, leaderRows(a, row)...)
+	globalRows := []string{sectionStyle.Render("global")}
+	if numberKeysEnabled {
+		globalRows = append(globalRows, row("1-9", "feed · notifs · c-mail · circ · jukebox · journal · bookmarks · guilds · topics"))
+	}
+	globalRows = append(globalRows, leaderRows(a, row)...)
 	globalRows = append(globalRows,
 		row("← →", "cycle tabs"),
 		row("/", "search"),
@@ -665,6 +676,8 @@ func (l TabsLayout) helpLines(a App) []string {
 		} else {
 			localSection = section("topics")
 		}
+	case screenJukebox:
+		localSection = section("jukebox", row("↑ at top", "refresh"))
 	case screenSearch:
 		if a.search.InputFocused() {
 			localSection = section("search")

@@ -252,6 +252,14 @@ var settingsGroups = []settingsGroup{
 					return m
 				},
 			},
+			{
+				label: "show jukebox tab", kind: "bool",
+				getBool: func(m SettingsModel) bool { return m.local.ShowJukeboxTab },
+				toggle: func(m SettingsModel) SettingsModel {
+					m.local.ShowJukeboxTab = !m.local.ShowJukeboxTab
+					return m
+				},
+			},
 		},
 	},
 	{
@@ -409,6 +417,7 @@ type LocalPrefs struct {
 	TypingIndicatorsEnabled bool // positive polarity of config TypingIndicatorsDisabled
 	DesktopNotifications    bool
 	ShowGlobeTab            bool // positive polarity of config HideGlobeTab
+	ShowJukeboxTab          bool // positive polarity of config HideJukeboxTab
 	RevealContentWarnings   bool
 	DebugLog                bool
 	ConfirmExit             bool
@@ -603,6 +612,7 @@ func (m SettingsModel) Update(msg tea.Msg) (SettingsModel, tea.Cmd) {
 				TypingIndicatorsEnabled: msg.TypingIndicatorsEnabled,
 				DesktopNotifications:    msg.DesktopNotifications,
 				ShowGlobeTab:            msg.ShowGlobeTab,
+				ShowJukeboxTab:          msg.ShowJukeboxTab,
 				RevealContentWarnings:   msg.RevealContentWarnings,
 				DebugLog:                msg.DebugLog,
 				ConfirmExit:             msg.ConfirmExit,

@@ -49,6 +49,7 @@ const (
 	screenJournal
 	screenSearch
 	screenGlobe
+	screenJukebox
 )
 
 // availableThemes is the ordered list of selectable themes shown in the picker.
@@ -195,7 +196,10 @@ type App struct {
 	// command via SetComposeValueMsg, the same mechanism ctrl+g's GIF
 	// attach uses — see applyAttachURL and submitSongPrompt.
 	songPromptOpen bool
-	songPrompt     screens.SongPromptModel
+	// genrePrompt filters the Jukebox by genre; opened with f on that tab.
+	genrePromptOpen bool
+	genrePrompt     screens.PathPromptModel
+	songPrompt      screens.SongPromptModel
 
 	// eventPrompt state: open with ctrl+e from any post compose panel (feed
 	// new post, post detail edit, guild new thread). See handleEventPromptKey.
@@ -430,6 +434,7 @@ type App struct {
 	bookmarks      screens.BookmarksModel
 	guilds         screens.GuildsModel
 	topics         screens.TopicsModel
+	jukebox        screens.JukeboxModel
 	journal        screens.JournalModel
 	search         screens.SearchModel
 	globe          screens.GlobeModel
@@ -551,6 +556,9 @@ type App struct {
 	// true (tab shown) via NewApp; WithSavedPreferences overrides it from
 	// disk on launch.
 	showGlobeTab bool
+	// showJukeboxTab works like showGlobeTab, for the Jukebox tab
+	// (config.Config.HideJukeboxTab).
+	showJukeboxTab bool
 	// focused / focusReported track terminal focus via tea.FocusMsg /
 	// tea.BlurMsg (enabled with tea.WithReportFocus). A desktop notification
 	// is suppressed only when we positively know the terminal is focused —
@@ -690,6 +698,7 @@ func NewApp(client api.Client) App {
 		loc:                time.UTC,
 		wanderLust:         false,
 		showGlobeTab:       true,
+		showJukeboxTab:     true,
 		login:              screens.NewLoginModel(""),
 		feed:               screens.NewFeedModel(),
 		chatrooms:          screens.NewChatroomsModel("", client),
@@ -701,12 +710,14 @@ func NewApp(client api.Client) App {
 		bookmarks:          screens.NewBookmarksModel(),
 		guilds:             screens.NewGuildsModel(),
 		topics:             screens.NewTopicsModel(),
+		jukebox:            screens.NewJukeboxModel(),
 		journal:            screens.NewJournalModel(0),
 		search:             screens.NewSearchModel(),
 		globe:              screens.NewGlobeModel(),
 		pathPrompt:         screens.NewPathPromptModel(),
 		iconPicker:         screens.NewIconPickerModel(),
 		attachURLPrompt:    screens.NewPathPromptModel(),
+		genrePrompt:        screens.NewPathPromptModel(),
 		songPrompt:         screens.NewSongPromptModel(),
 		eventPrompt:        screens.NewEventPromptModel(),
 		keywordEditor:      screens.NewKeywordEditorModel(),
@@ -752,6 +763,7 @@ func (a App) WithSavedPreferences(s config.Config) App {
 	a.desktopNotifications = s.DesktopNotifications
 	a.keywordAlerts = s.KeywordAlerts
 	a.showGlobeTab = !s.HideGlobeTab
+	a.showJukeboxTab = !s.HideJukeboxTab
 	a.maxThreadDepth = s.GetMaxThreadDepth()
 	a.hardBreakKey = s.GetHardBreakKey()
 	a.revealContentWarnings = s.RevealContentWarnings
@@ -874,6 +886,16 @@ func (a *App) step(msg tea.Msg) tea.Cmd {
 		a.postDetail = a.postDetail.MarkAttendanceRequested()
 		cmd = tea.Batch(cmd, a.getAttendanceCmd(a.postDetail.PostID()))
 	}
+	// Also checked here: the list can turn short from a page load or from a
+	// filter setting arriving through broadcastConfig, which drops screen cmds.
+	var moreCmd tea.Cmd
+	switch {
+	case a.active == screenFeed && a.feed.NeedsMore():
+		a.feed, moreCmd = a.feed.LoadMoreIfShort()
+	case a.active == screenJukebox && a.jukebox.NeedsMore():
+		a.jukebox, moreCmd = a.jukebox.LoadMoreIfShort()
+	}
+	cmd = tea.Batch(cmd, moreCmd)
 	if a.active != prevActive {
 		// See screenSwitchedAt's doc comment (App struct) and
 		// inlineImageSwitchSettleDelay's — injectInlineImages uses this to
@@ -1085,6 +1107,7 @@ func (a App) updateAll(msg tea.Msg) App {
 	a.bookmarks, _ = a.bookmarks.Update(msg)
 	a.guilds, _ = a.guilds.Update(msg)
 	a.topics, _ = a.topics.Update(msg)
+	a.jukebox, _ = a.jukebox.Update(msg)
 	a.journal, _ = a.journal.Update(msg)
 	a.search, _ = a.search.Update(msg)
 	a.globe, _ = a.globe.Update(msg)
@@ -1095,7 +1118,7 @@ func (a App) updateAll(msg tea.Msg) App {
 // Call this whenever loc, relaxed, or dimensions change outside of a
 // WindowSizeMsg (e.g. after login, timezone change, or density toggle).
 func (a *App) broadcastConfig() {
-	msg := screens.SharedConfigMsg{Width: a.layout.ContentWidth(a.width), Height: a.height, Loc: a.loc, Relaxed: a.relaxed, Settings: a.settings, WanderLust: a.wanderLust, FeedManualRefreshOnly: a.feedManualRefreshOnly, TypingIndicatorsEnabled: a.typingIndicatorsEnabled, DesktopNotifications: a.desktopNotifications, KeywordAlerts: a.keywordAlerts, ShowGlobeTab: a.showGlobeTab, MaxThreadDepth: a.maxThreadDepth, Timezone: a.timezone, ImageViewer: a.imageViewer, GraphicsProtocol: a.graphicsProtocolName, InlineImages: a.inlineImages, InlineImagesEnabled: a.canInlineImages(), Dithering: a.dithering, OwnGuildSlug: a.currentUser.GuildSlug, OwnApprenticeSlugs: a.ownApprenticeSlugs, HardBreakKey: a.hardBreakKey, RevealContentWarnings: a.revealContentWarnings, DebugLog: a.debugLog, ConfirmExit: a.confirmExit}
+	msg := screens.SharedConfigMsg{Width: a.layout.ContentWidth(a.width), Height: a.height, Loc: a.loc, Relaxed: a.relaxed, Settings: a.settings, WanderLust: a.wanderLust, FeedManualRefreshOnly: a.feedManualRefreshOnly, TypingIndicatorsEnabled: a.typingIndicatorsEnabled, DesktopNotifications: a.desktopNotifications, KeywordAlerts: a.keywordAlerts, ShowGlobeTab: a.showGlobeTab, ShowJukeboxTab: a.showJukeboxTab, MaxThreadDepth: a.maxThreadDepth, Timezone: a.timezone, ImageViewer: a.imageViewer, GraphicsProtocol: a.graphicsProtocolName, InlineImages: a.inlineImages, InlineImagesEnabled: a.canInlineImages(), Dithering: a.dithering, OwnGuildSlug: a.currentUser.GuildSlug, OwnApprenticeSlugs: a.ownApprenticeSlugs, HardBreakKey: a.hardBreakKey, RevealContentWarnings: a.revealContentWarnings, DebugLog: a.debugLog, ConfirmExit: a.confirmExit}
 	*a = a.updateAll(msg)
 }
 
@@ -1111,6 +1134,7 @@ func (a *App) broadcastBookmarkedIDs() {
 	a.postDetail, _ = a.postDetail.Update(msg)
 	a.guilds, _ = a.guilds.Update(msg)
 	a.topics, _ = a.topics.Update(msg)
+	a.jukebox, _ = a.jukebox.Update(msg)
 	a.search, _ = a.search.Update(msg)
 }
 
@@ -1123,6 +1147,7 @@ func (a *App) broadcastWatchedIDs() {
 	a.postDetail, _ = a.postDetail.Update(msg)
 	a.guilds, _ = a.guilds.Update(msg)
 	a.topics, _ = a.topics.Update(msg)
+	a.jukebox, _ = a.jukebox.Update(msg)
 	a.search, _ = a.search.Update(msg)
 }
 
@@ -1178,6 +1203,10 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 	}
 	if a.songPromptOpen {
 		model, cmd := a.handleSongPromptKey(m)
+		return ptrTo(model.(App)), cmd, true
+	}
+	if a.genrePromptOpen {
+		model, cmd := a.handleGenrePromptKey(m)
 		return ptrTo(model.(App)), cmd, true
 	}
 	if a.eventPromptOpen {
@@ -1237,7 +1266,7 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 	if a.leaderPending {
 		a.leaderPending = false
 		if a.active != screenLogin {
-			if s, ok := screenForMnemonic(m.String()); ok && (s != screenGlobe || a.showGlobeTab) {
+			if s, ok := screenForMnemonic(m.String()); ok && !tabHidden(a, s) {
 				var cmd tea.Cmd
 				*a, cmd = activateScreen(*a, s)
 				if s == screenSearch {
@@ -1422,19 +1451,30 @@ func (a *App) handleFeed(msg tea.Msg) (*App, tea.Cmd, bool) {
 	case feedLoadedMsg:
 		a.feed = a.feed.SetPosts(msg.posts, msg.cursor)
 		a.markPostsSeenForKeywords(msg.posts)
-		var cmd tea.Cmd
-		a.feed, cmd = a.feed.LoadMoreIfShort()
-		return a, cmd, true
+		return a, nil, true
 	case feedPageMsg:
 		a.feed = a.feed.AppendPosts(msg.posts, msg.cursor)
 		a.markPostsSeenForKeywords(msg.posts)
-		var cmd tea.Cmd
-		a.feed, cmd = a.feed.LoadMoreIfShort()
-		return a, cmd, true
+		return a, nil, true
 	case screens.RefreshFeedMsg:
 		return a, a.loadFeedCmd(), true
 	case screens.LoadMoreFeedMsg:
 		return a, a.loadFeedPageCmd(msg.Cursor), true
+	case screens.LoadJukeboxMsg:
+		return a, a.loadJukeboxCmd(msg.Genre), true
+	case screens.LoadMoreJukeboxMsg:
+		return a, a.loadJukeboxPageCmd(msg.Genre, msg.Cursor), true
+	case jukeboxLoadedMsg:
+		a.jukebox = a.jukebox.SetPosts(msg.genre, msg.posts, msg.cursor)
+		return a, nil, true
+	case jukeboxPageMsg:
+		a.jukebox = a.jukebox.AppendPosts(msg.genre, msg.posts, msg.cursor)
+		return a, nil, true
+	case screens.OpenGenrePromptMsg:
+		a.genrePromptOpen = true
+		var cmd tea.Cmd
+		a.genrePrompt, cmd = a.genrePrompt.Open("filter jukebox by genre (empty for all)", msg.Genre)
+		return a, cmd, true
 	case screens.ShowPostMsg:
 		a.postDetailReturn = a.active
 		a.active = screenPostDetail
@@ -2086,6 +2126,7 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 		a.desktopNotifications = p.DesktopNotifications
 		a.keywordAlerts = p.KeywordAlerts
 		a.showGlobeTab = p.ShowGlobeTab
+		a.showJukeboxTab = p.ShowJukeboxTab
 		a.maxThreadDepth = p.MaxThreadDepth
 		a.timezone = p.Timezone
 		a.imageViewer = p.ImageViewer
@@ -2143,6 +2184,7 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 				cfg.DesktopNotifications = p.DesktopNotifications
 				cfg.KeywordAlerts = p.KeywordAlerts
 				cfg.HideGlobeTab = !p.ShowGlobeTab
+				cfg.HideJukeboxTab = !p.ShowJukeboxTab
 				cfg.MaxThreadDepth = p.MaxThreadDepth
 				cfg.Timezone = p.Timezone
 				cfg.ImageViewer = p.ImageViewer
@@ -3127,6 +3169,8 @@ func (a *App) handleErr(msg tea.Msg) (*App, tea.Cmd, bool) {
 		a.guilds = a.guilds.SetError(m.err)
 	case screenTopics:
 		a.topics = a.topics.SetError(m.err)
+	case screenJukebox:
+		a.jukebox = a.jukebox.SetError(m.err)
 	case screenJournal:
 		a.journal = a.journal.SetError(m.err)
 	case screenSearch:
@@ -3343,6 +3387,7 @@ func (a *App) refreshViewports() {
 	a.notifications, _ = a.notifications.Update(msg)
 	a.bookmarks, _ = a.bookmarks.Update(msg)
 	a.topics, _ = a.topics.Update(msg)
+	a.jukebox, _ = a.jukebox.Update(msg)
 	a.guilds, _ = a.guilds.Update(msg)
 	a.journal, _ = a.journal.Update(msg)
 }
@@ -3413,6 +3458,8 @@ func (a App) getFocusedURLs() []string {
 		p = a.guilds
 	case screenTopics:
 		p = a.topics
+	case screenJukebox:
+		p = a.jukebox
 	case screenJournal:
 		p = a.journal
 	case screenChatrooms:
@@ -3626,6 +3673,8 @@ func (a App) activeInlineImageSlots() []screens.InlineImageSlot {
 		return a.search.VisibleInlineImages()
 	case screenTopics:
 		return a.topics.VisibleInlineImages()
+	case screenJukebox:
+		return a.jukebox.VisibleInlineImages()
 	case screenGuilds:
 		return a.guilds.VisibleInlineImages()
 	case screenCMail:
@@ -3674,6 +3723,8 @@ func (a App) activeSelectionKey() string {
 		return a.search.SelectedPostID()
 	case screenTopics:
 		return a.topics.SelectedPostID()
+	case screenJukebox:
+		return a.jukebox.SelectedPostID()
 	case screenGuilds:
 		return a.guilds.SelectedPostID()
 	case screenCMail:
@@ -6395,6 +6446,60 @@ func (a *App) loadMoreTopicsCmd(cursor string) tea.Cmd {
 		}
 		return topicsPageMsg{topics: topics, cursor: nextCursor}
 	}
+}
+
+// jukeboxLoadedMsg and jukeboxPageMsg carry the genre they were fetched for,
+// so a page that lands after the filter changed is dropped (JukeboxModel.SetPosts).
+type jukeboxLoadedMsg struct {
+	genre  string
+	posts  []model.Post
+	cursor string
+}
+
+type jukeboxPageMsg struct {
+	genre  string
+	posts  []model.Post
+	cursor string
+}
+
+func (a *App) loadJukeboxCmd(genre string) tea.Cmd {
+	return func() tea.Msg {
+		posts, cursor, err := a.client.GetJukebox(genre, "")
+		if err != nil {
+			return errMsg{err}
+		}
+		return jukeboxLoadedMsg{genre: genre, posts: posts, cursor: cursor}
+	}
+}
+
+func (a *App) loadJukeboxPageCmd(genre, cursor string) tea.Cmd {
+	return func() tea.Msg {
+		posts, next, err := a.client.GetJukebox(genre, cursor)
+		if err != nil {
+			return errMsg{err}
+		}
+		return jukeboxPageMsg{genre: genre, posts: posts, cursor: next}
+	}
+}
+
+// handleGenrePromptKey handles keys while the Jukebox genre prompt is open.
+// Enter and esc are handled here rather than through PathPromptSubmitMsg,
+// which the theme export/import prompt already claims (see
+// handleAttachURLPromptKey).
+func (a App) handleGenrePromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		a.genrePromptOpen = false
+		return a, nil
+	case "enter":
+		a.genrePromptOpen = false
+		genre := strings.TrimSpace(a.genrePrompt.Value())
+		a.jukebox = a.jukebox.SetFetching(genre)
+		return a, a.loadJukeboxCmd(genre)
+	}
+	var cmd tea.Cmd
+	a.genrePrompt, cmd = a.genrePrompt.Update(msg)
+	return a, cmd
 }
 
 func (a *App) loadTopicPostsCmd(slug string) tea.Cmd {

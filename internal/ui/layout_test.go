@@ -452,7 +452,7 @@ func TestRenderImageModal_SingleImage_NoHint(t *testing.T) {
 func TestScreenForNumber_1Through9_MatchMenuTabsOrder(t *testing.T) {
 	want := []screen{
 		screenFeed, screenNotifications, screenCMail, screenChatrooms,
-		screenJournal, screenBookmarks, screenGuilds, screenTopics, screenProfile,
+		screenJukebox, screenJournal, screenBookmarks, screenGuilds, screenTopics,
 	}
 	for i, w := range want {
 		key := string(rune('1' + i))
@@ -466,10 +466,8 @@ func TestScreenForNumber_1Through9_MatchMenuTabsOrder(t *testing.T) {
 	}
 }
 
-func TestScreenForNumber_SearchAndSettingsHaveNoNumericAlias(t *testing.T) {
-	// menuTabs' 10th and 11th entries (Search, Settings) are intentionally
-	// unreachable by number — only "0" or beyond "9" would reach them, and
-	// neither is a valid key here.
+func TestScreenForNumber_ZeroHasNoNumericAlias(t *testing.T) {
+	// Only the first 9 menuTabs entries have a number; "0" is not one.
 	if _, ok := screenForNumber("0"); ok {
 		t.Error("\"0\" should not resolve to a screen")
 	}
@@ -485,7 +483,7 @@ func TestScreenForNumber_InvalidKeys(t *testing.T) {
 
 // --- screenForMnemonic ---
 
-func TestScreenForMnemonic_AllElevenTabsReachable(t *testing.T) {
+func TestScreenForMnemonic_AllTabsReachable(t *testing.T) {
 	for _, tab := range menuTabs {
 		got, ok := screenForMnemonic(string(tab.mnemonic))
 		if !ok {
@@ -936,8 +934,20 @@ func TestHelpModal_FitsTerminalAndKeepsFooter(t *testing.T) {
 	if !strings.Contains(out, "esc close · ↑↓ scroll · 1-") {
 		t.Errorf("footer with scroll position missing:\n%s", out)
 	}
-	if !strings.Contains(out, "│               bookmarks · guilds") {
-		t.Errorf("wrapped description not indented under itself:\n%s", out)
+	// A wrapped description continues under the description column, not the key.
+	indented := false
+	for a.helpScroll < helpMaxScroll(a) && !indented {
+		page := ansi.Strip(TabsLayout{}.renderHelpModal(a))
+		for _, l := range strings.Split(page, "\n") {
+			if rest, ok := strings.CutPrefix(l, "│"+strings.Repeat(" ", 15)); ok && rest != "" && rest[0] != ' ' {
+				indented = true
+			}
+		}
+		m, _ := a.handleHelpModalKey(keyMsg("j"))
+		a = m.(App)
+	}
+	if !indented {
+		t.Error("no wrapped description indented under the description column")
 	}
 }
 

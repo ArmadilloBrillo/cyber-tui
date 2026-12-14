@@ -441,11 +441,17 @@ func hasAudio(attachments []model.Attachment) bool {
 	return false
 }
 
-// LoadMoreIfShort loads the next page when the visible posts don't fill the
-// viewport. Paging otherwise only starts from a keypress at the bottom, which
-// never comes when the filters hid most or all of a page.
+// NeedsMore reports whether the visible posts don't fill the viewport while
+// a next page exists. Paging otherwise only starts from a keypress at the
+// bottom, which never comes when the filters hid most or all of a page.
+func (m FeedModel) NeedsMore() bool {
+	return m.ready && !m.fetching && !m.loading && !m.exhausted && m.nextCursor != "" &&
+		m.viewport.TotalLineCount() <= m.viewport.Height
+}
+
+// LoadMoreIfShort loads the next page when NeedsMore.
 func (m FeedModel) LoadMoreIfShort() (FeedModel, tea.Cmd) {
-	if !m.ready || m.fetching || m.viewport.TotalLineCount() > m.viewport.Height {
+	if !m.NeedsMore() {
 		return m, nil
 	}
 	return m.triggerLoadMore()
@@ -589,7 +595,6 @@ func (m FeedModel) Update(msg tea.Msg) (FeedModel, tea.Cmd) {
 			if m.ready {
 				m = m.refreshContent()
 			}
-			return m.LoadMoreIfShort()
 		} else if imagesChanged && m.ready {
 			m = m.refreshContent()
 		}

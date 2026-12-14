@@ -259,6 +259,21 @@ func (m *MockClient) GetFeed(cursor string) ([]model.Post, string, error) {
 	}, "", nil
 }
 
+func (m *MockClient) GetJukebox(genre, cursor string) ([]model.Post, string, error) {
+	all, _, _ := m.GetFeed("")
+	genre = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(genre)), " ", "-")
+	var out []model.Post
+	for _, p := range all {
+		for _, a := range p.Attachments {
+			if a.Type == "audio" && (genre == "" || a.Genre == genre) {
+				out = append(out, p)
+				break
+			}
+		}
+	}
+	return out, "", nil
+}
+
 func (m *MockClient) CreateReply(postID, content, parentReplyID string, attachment *model.Attachment) (model.Reply, error) {
 	reply := model.Reply{
 		ID:             "reply-new-1",

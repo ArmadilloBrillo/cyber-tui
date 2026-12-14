@@ -1531,6 +1531,19 @@ func (c *HTTPClient) GetFeed(cursor string) ([]model.Post, string, error) {
 	return fetchPage(c, path, wirePostToModel)
 }
 
+// GetJukebox calls GET /v1/posts with audio=1, or genre=<genre> (which
+// implies it). The server ignores case and treats spaces as hyphens.
+func (c *HTTPClient) GetJukebox(genre, cursor string) ([]model.Post, string, error) {
+	path := "/v1/posts?limit=20&audio=1"
+	if g := strings.TrimSpace(genre); g != "" {
+		path = "/v1/posts?limit=20&genre=" + url.QueryEscape(g)
+	}
+	if cursor != "" {
+		path += "&cursor=" + url.QueryEscape(cursor)
+	}
+	return fetchPage(c, path, wirePostToModel)
+}
+
 func (c *HTTPClient) GetPostReplies(postID string) ([]model.Reply, error) {
 	var all []model.Reply
 	cursor := ""
