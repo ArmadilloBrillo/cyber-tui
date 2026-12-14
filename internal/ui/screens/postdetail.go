@@ -1222,10 +1222,9 @@ func (m PostDetailModel) renderFullPost(selected bool) (string, []postImageSlot)
 	if gated {
 		body = cwHiddenBar("enter to reveal", innerWidth)
 	} else {
-		body, imgSlots = m.renderBodyWithInlineImage(m.post.Content, innerWidth, 1+lipgloss.Height(lipgloss.JoinVertical(lipgloss.Left, rows...)))
-		if att := renderAttachments(m.post.Attachments); att != "" {
-			body = body + "\n" + att
-		}
+		lineBase := 1 + lipgloss.Height(lipgloss.JoinVertical(lipgloss.Left, rows...))
+		body, imgSlots = m.renderBodyWithInlineImage(m.post.Content, innerWidth, lineBase)
+		body, imgSlots = appendAttachments(body, imgSlots, lineBase, m.post.Attachments, innerWidth, coverModeFor(m.inlineImagesEnabled, m.imageSizeUncertain))
 		if m.post.Event != nil && innerWidth > 0 {
 			body = body + "\n\n" + m.renderEventBox(innerWidth, timeNow())
 		}
@@ -1387,9 +1386,7 @@ func (m PostDetailModel) renderReply(node replyNode, selected bool) (string, []p
 	// lineBase: 1 border-top row + 1 header row (header is always a single
 	// JoinHorizontal line here, unlike the full post's optional badges/title).
 	body, imgSlots := m.renderBodyWithInlineImage(node.Reply.Content, innerWidth, 2)
-	if att := renderAttachments(node.Reply.Attachments); att != "" {
-		body = body + "\n" + att
-	}
+	body, imgSlots = appendAttachments(body, imgSlots, 2, node.Reply.Attachments, innerWidth, coverModeFor(m.inlineImagesEnabled, m.imageSizeUncertain))
 
 	boxStyle := theme.Border
 	if selected {

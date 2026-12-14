@@ -440,7 +440,7 @@ func renderJukeboxCard(p model.Post, selected bool, width int, mode coverMode, r
 	inner := max(width-4, 1)
 	var rows []string
 	var slots []postImageSlot
-	audio, ok := firstAudio(p.Attachments)
+	audio, _, ok := splitFirstAudio(p.Attachments)
 	switch {
 	case cwGated(p, revealCW):
 		rows = []string{cwLabel(p.ContentWarning), cwHiddenBar("enter to open", inner)}
@@ -529,13 +529,15 @@ func jukeboxCoverCell(mode coverMode, i int) string {
 	return cell + strings.Repeat(" ", jukeboxCoverCols+jukeboxCoverGap-lipgloss.Width(cell))
 }
 
-func firstAudio(atts []model.Attachment) (model.Attachment, bool) {
-	for _, a := range atts {
+// splitFirstAudio returns the first audio attachment (shown as a track
+// block, as the website does) and the remaining attachments.
+func splitFirstAudio(atts []model.Attachment) (audio model.Attachment, rest []model.Attachment, ok bool) {
+	for i, a := range atts {
 		if a.Type == "audio" {
-			return a, true
+			return a, append(atts[:i:i], atts[i+1:]...), true
 		}
 	}
-	return model.Attachment{}, false
+	return model.Attachment{}, atts, false
 }
 
 // jukeboxTitleLines wraps the track title to at most two lines, ending in
