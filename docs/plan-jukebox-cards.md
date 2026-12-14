@@ -68,6 +68,15 @@ this (`inlineImageEncodeMaxRows`); the cover column gets the same.
   image at 6 rows is about 21 columns with 2:1 cells.
 - No inner frame around the cover: it would sit under the image and rarely
   match the fitted size.
+- Placeholder covers (agreed 2026-12-14), both built in, 16:9, a black music
+  note on white:
+  - plain note: no cover URL, or the fetch failed with a network error or
+    timeout (unknown cause). A failed fetch is retried after the existing
+    60 s cooldown; a later success replaces the note.
+  - struck note (red diagonal line, corner to corner): the server answered
+    404, so the image is gone. Not retried.
+  - They go through dithering and the image colour settings like any cover;
+    whether the red survives is checked in Phase 3.
 - Text column: title in bold, wrapped to at most 2 lines with `…`; artist on
   one line, truncated; a blank line; a dim meta line
   `<genre> · from @<author> · <n> ↩` (reply part omitted at 0), truncated.
@@ -89,16 +98,22 @@ Each phase is tested and shown before the next starts.
   (sends only): the API accepts YouTube tracks only.
 - `jukeboxCover(a model.Attachment) string` in `internal/ui/screens`:
   `a.Cover`, else `https://img.youtube.com/vi/<id>/mqdefault.jpg` when the
-  source has a YouTube video ID, else "".
+  source has a YouTube video ID, else the plain note `builtin:music-note`.
   - `music.youtube.com` is handled here (host rewritten to `www.youtube.com`
     before `youtube.ExtractVideoID`), not by widening `ExtractVideoID`: that
     function also gates `/song` and the oEmbed lookup, which this change
     should not touch.
   - The ID must match `[A-Za-z0-9_-]{11}`; `ExtractVideoID` accepts any
     `youtu.be/<path>`.
+- Built-in images in `imgview`: `builtin:music-note` and
+  `builtin:music-note-gone`, SVG constants rasterised with `oksvg` (already
+  used for badge icons) onto a white 16:9 canvas. `Fetch` dispatches on the
+  `builtin:` prefix as it does on `badge:`; no network.
 - Tests: cover choice table (cover set, `www.youtube.com`, `youtu.be` with
   `?si=`, `music.youtube.com` with `&si=&drli=`, latex without cover, unknown
-  host, bad ID); `cover` decodes from JSON.
+  host, bad ID; the last three give `builtin:music-note`); `cover` decodes
+  from JSON; both built-in URLs decode to a 16:9 image without a network
+  call.
 
 ### Phase 2: card rendering and screen wiring
 
@@ -108,6 +123,13 @@ Each phase is tested and shown before the next starts.
   content preview, and no slot.
 - Content warning not revealed: the `CW:` label and the existing hidden bar
   instead of the track; no slot, so no cover is fetched.
+- Failed cover fetches:
+  - `imgview` returns a typed HTTP status error (`errors.As`) instead of
+    the plain text error from `openImageResponse`.
+  - In the app's inline image failure handling, a Jukebox cover slot shows
+    the struck note on a 404 (recorded so it is not refetched) and the
+    plain note on any other error (the 60 s cooldown retry stays).
+  - Other screens' inline images keep their current behaviour.
 - `JukeboxModel.renderPostItem` calls it. `VisibleInlineImages` uses the slot
   values above; the cache key keeps its current form `jukebox:<id>:<n>`.
 - Tests:
@@ -120,6 +142,9 @@ Each phase is tested and shown before the next starts.
   - title wraps to 2 lines then `…`
   - card height equal selected and unselected, and equal with and without
     a cover
+  - `imgview` returns the status error for a 404 from an `httptest` server
+  - app: a 404 on a cover shows the struck note and is not refetched; a
+    network error shows the plain note and is refetched after the cooldown
 
 ### Phase 3: live check on a real terminal
 
@@ -131,8 +156,10 @@ Ghostty, and a sixel terminal if available):
 - moving the selection keeps covers drawn
 - scrolling, resize with covers visible, theme switch, dithering and image
   colour settings
-- a removed YouTube video (thumbnail 404) leaves a blank cover area (60 s
-  failure cooldown) and the card stays readable
+- a removed YouTube video (thumbnail 404) shows the struck note; a track
+  with no cover shows the plain note
+- both notes under dithering and each image colour setting: is the red
+  strike still visible
 
 Expect adjustments from this step (cover width, gap, spacing).
 
@@ -160,7 +187,8 @@ Expect adjustments from this step (cover width, gap, spacing).
 - Very long title or artist: wrapped or truncated, card height unchanged.
 - Track without title or artist; post without an audio attachment.
 - `latex` track with a webp cover (imgview decodes webp).
-- YouTube video removed: thumbnail fetch fails; the cover area stays blank.
+- YouTube video removed: thumbnail 404, struck note, no refetch.
+- Network down: plain note, real cover appears after a later retry.
 - Inline images off, unsupported terminal or SSH session: text-only cards,
   nothing fetched.
 - CW-gated post: no cover fetched before reveal.
