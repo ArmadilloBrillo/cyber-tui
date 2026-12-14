@@ -1,6 +1,6 @@
 # API Backlog — Outstanding Features & Known Issues
 
-Tracks gaps between the cyberspace.online API (v0.9.5) and what is currently implemented in the TUI client.
+Tracks gaps between the cyberspace.online API (v0.9.7) and what is currently implemented in the TUI client.
 Update this file whenever a feature is implemented or an issue is discovered/resolved.
 
 ---
@@ -36,6 +36,7 @@ These bugs exist in the server — no client-side fix is possible. Report to the
 | `/docs.md` | GET | **Resolved — client updated same day** | `docs.md` now reports v0.8.11 live. Only content change: `GET /v1/notifications/unread-count`'s docs now state that switched-off notification types never affect `exact` (example given: `{ "count": 2, "exact": true }` with 2 visible unread and a muted pile) — fixes the count/list skew logged in the `/v1/notifications` vs `/v1/notifications/unread-count` row above. `docs/00-latest-api-reference.md` re-fetched and diffed (only the version header and this one paragraph changed); the TUI's client-side pagination workaround for the same bug was reverted the same day, back to calling `GetUnreadNotificationCount()` directly. | 2026-09-22 |
 | `/docs.md` | GET | **Resolved** | `docs.md` now reports v0.9.4 live (previous snapshot on file was v0.9.2; v0.9.3 was never captured). `docs/00-latest-api-reference.md` re-fetched and diffed, see `docs/api-diff-v0.9.2-to-v0.9.4.diff`. Changes: `repliesDisabled` on entries, `/spin` and `/tarot` commands, `isTarot`/`tarot` message fields. Added to the API v0.9.4 section below; plan in `docs/61-api-v0.9.4.md`. | 2026-11-19 |
 | `/docs.md` | GET | **Resolved** | `docs.md` now reports v0.9.5 live. `docs/00-latest-api-reference.md` re-fetched and diffed, see `docs/api-diff-v0.9.4-to-v0.9.5.diff`. Changes: events on entries and guild threads (attend, attendees, four event notification types), `/art` allowed in C-Mail, `/8ball` question optional. Added to the API v0.9.5 section below. Re-checked 2026-12-09: live spec still v0.9.5, identical to the snapshot. | 2026-12-08 |
+| `/docs.md` | GET | **Resolved** | `docs.md` now reports v0.9.7 live (v0.9.6 was never captured). `docs/00-latest-api-reference.md` re-fetched and diffed, see `docs/api-diff-v0.9.5-to-v0.9.7.diff`. Changes: account-state 403s (`BANNED`, account deleted, deletion pending) on login, refresh and every authenticated endpoint; logging in cancels a pending deletion; `audio=1` and `genre` filters on `GET /v1/posts`. Added to the API v0.9.7 section below; plan in `docs/plan-api-v0.9.7.md`. | 2026-12-14 |
 
 ---
 
@@ -351,6 +352,19 @@ Changes from v0.9.4, see `docs/api-diff-v0.9.4-to-v0.9.5.diff`. Plans in `docs/p
 | Event notifications | `event_attending`, `event_starting`, `event_rescheduled`, `event_cancelled`; `metadata` carries `eventTitle`, `eventStartAt`, `postSlug`, `authorUsername`. | **Done**: summary text and icon in the notifications list, and an `events` category in the filter panel (`f`) |
 | `/art` in C-Mail | `/art <ascii art>` no longer cIRC only. | **Done**: allowed in C-Mail, drawn verbatim inside the chat bubble and cut to its width. See `docs/plan-cmail-art.md` |
 | `/8ball [question]` | The question is now optional. | **Done**: client never required it; mock `/help` text updated |
+
+### API v0.9.7 (2026-12-14)
+
+Changes from v0.9.5, see `docs/api-diff-v0.9.5-to-v0.9.7.diff`. Plan in `docs/plan-api-v0.9.7.md`.
+
+| Area | Description | Priority |
+|---|---|---|
+| Account-state 403s | `403 BANNED`, `403 FORBIDDEN` "Account is deleted" and "Account is scheduled for deletion" on login, refresh and every authenticated endpoint. | **Done**: `api.AccountBlocked` classifies them; such errors match `ErrUnauthorized`, so every sign-out path handles them. "Account is deleted" from a non-auth endpoint counts only when a refresh fails the same way (it can be about another account). The login screen shows why; a blocked account's saved refresh token is cleared at startup; idle users are signed out through the background polls |
+| Deletion grace period | Logging in within 30 days of a deletion request cancels it. | **N/A**: server-side; the login response doesn't say whether a deletion was cancelled |
+| `GET /v1/posts?audio=1` / `genre=<slug>` | Only entries with an audio attachment (the jukebox), optionally one genre. | **Done**: Jukebox tab (`g k`) with a typed genre filter (`f`). See `docs/63-jukebox.md` |
+| `hideAudioInFeed` setting | Not new in v0.9.7. Live check 2026-12-14: the server does not filter `GET /v1/posts` by it. | **Done**: read, saved back and toggled in Settings; the feed hides audio posts itself |
+| Jukebox playback | The TUI has no audio output; tracks open in the browser. | **Backlog**: local playback via `mpv`, see `docs/00-youtube-audio-player-idea.md` (not possible over SSH) |
+| Jukebox genre picker | A picker needs the list of genres. | **Backlog**: blocked on an API endpoint that lists genres; the genre is typed for now |
 
 ### Replies
 

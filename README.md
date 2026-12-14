@@ -80,6 +80,7 @@ Prefer not to pipe to a shell? Download [`install.sh`](install.sh), read it, the
 - **Profile** — Info/Posts/Replies/Following/Followers sub-tabs for any user; edit your own bio, website, and location; follow or unfollow
 - **Search** — full-text search across users, posts, and replies
 - **Settings** — notification preferences, content filters, and display options synced to your account
+- **Jukebox**: every post with an audio track, optionally filtered by a typed genre; tracks open in the browser; can be hidden from the tab bar
 - **Globe** — a rotating Unicode globe plotting your own location and your guilds' members; can be hidden from the tab bar
 - **SSH hosting** — optionally serve the client over SSH ([Wish](https://github.com/charmbracelet/wish)) for unauthenticated demo/kiosk access
 - **Inline images** — render post/reply image attachments directly in the terminal (Kitty, iTerm2, or Sixel graphics protocols), with a fullscreen zoom/scale modal
@@ -173,6 +174,7 @@ You can add any of the following fields manually. Most are also editable live fr
 | `density` | `""` | `""` = dense, `"relaxed"` = blank lines between list items |
 | `timezone` | `"UTC"` | Display timezone as a UTC offset label, e.g. `"UTC+2:00"` |
 | `hideGlobeTab` | `false` | Hide the Globe tab from the tab bar and navigation |
+| `hideJukeboxTab` | `false` | Hide the Jukebox tab from the tab bar and navigation |
 | `maxThreadDepth` | `3` | How many levels of reply nesting are visually indented in post detail |
 
 **Compose**

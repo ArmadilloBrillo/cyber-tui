@@ -2,6 +2,22 @@
 
 Branch: `feature/api-v0.9.7` off `dev`.
 
+## Status (2026-12-14)
+
+All five phases done. Differences from the plan below:
+
+- Phase 1: `APIError` got an `Account` field. Matching on the message alone
+  could not tell the caller's deleted account from another user's; the field
+  is set only once doRequest or refresh has decided it is the caller's.
+- Phase 3/4: the "load the next page when the list is short" check runs in
+  `App.step` for the active screen (feed, Jukebox) rather than in the
+  screens' `SharedConfigMsg` handlers. `broadcastConfig` drops the commands
+  screens return, which left the feed stuck in "loading more" after a filter
+  change.
+- Phase 4: `routeURL` for `cyberspace.online/jukebox` was not done (optional).
+  The Jukebox viewport uses `viewport.New`; if `fix/viewport-default-keys`
+  merges, switch it to `newViewport`.
+
 ## Goal
 
 Close the gap between the client (complete up to v0.9.5, see

@@ -160,7 +160,7 @@ Defines the `Client` interface — the only type the UI layer imports from this 
 | Group | Methods |
 |---|---|
 | Auth | `Login(email, password)`, `LoginWithRefreshToken(token)`, `Logout()`, `ResendVerification(idToken)` |
-| Feed | `GetFeed(cursor)`, `CreatePost(content, title, slug, topics, isPublic, isNSFW)`, `GetPost(postID)`, `DeletePost(postID)`, `EditPost(postID, content, title, topics, isPublic, isNSFW)` |
+| Feed | `GetFeed(cursor)`, `GetJukebox(genre, cursor)`, `CreatePost(content, title, slug, topics, isPublic, isNSFW)`, `GetPost(postID)`, `DeletePost(postID)`, `EditPost(postID, content, title, topics, isPublic, isNSFW)` |
 | Thread watching | `GetWatches(cursor)`, `WatchPost(postID)`, `UnwatchPost(postID)` |
 | Replies | `GetPostReplies(postID)`, `GetReply(replyID)`, `CreateReply(postID, content, parentReplyID)`, `DeleteReply(replyID)`, `EditReply(replyID, content)` |
 | Profile | `GetOwnProfile()`, `GetProfile(username)`, `UpdateProfile(update)` |
@@ -187,7 +187,8 @@ Production REST HTTP client. Exported type: `HTTPClient`.
 | Identifier | Kind | Purpose |
 |---|---|---|
 | `HTTPClient` | struct | HTTP client with baseURL, tokens, rtdbClient, debug flag |
-| `APIError` | struct | Typed API error with Code, Message, Status |
+| `APIError` | struct | Typed API error with Code, Message, Status, and Account (set when the error is the caller's own account state; such errors match `ErrUnauthorized`) |
+| `AccountBlocked(err)` | func | Reports a banned, deleted or deletion-pending account (API v0.9.7 403s) |
 | `ErrUnauthorized` | var | Sentinel for 401 responses |
 | `ErrRateLimited` | var | Sentinel for 429 responses |
 | `NewHTTPClient(baseURL)` | func | Production constructor |
@@ -316,7 +317,7 @@ Root Bubble Tea model. Acts as the message hub and screen lifecycle manager.
 | `WithAutoLogin(email, password)` | method | Pre-fills credentials for programmatic login |
 | `WithSavedEmail(email)` | method | Pre-fills email field on login screen |
 
-**Screen enum values:** `screenLogin`, `screenFeed`, `screenChatrooms`, `screenCMail`, `screenProfile`, `screenPostDetail`, `screenNotifications`, `screenBookmarks`, `screenGuilds`, `screenTopics`, `screenJournal`, `screenSearch`, `screenSettings`, `screenGlobe`
+**Screen enum values:** `screenLogin`, `screenFeed`, `screenChatrooms`, `screenCMail`, `screenProfile`, `screenPostDetail`, `screenNotifications`, `screenBookmarks`, `screenGuilds`, `screenTopics`, `screenJournal`, `screenSearch`, `screenSettings`, `screenGlobe`, `screenJukebox`
 
 **Responsibilities:**
 
@@ -592,7 +593,7 @@ Key methods: `SetNotes(notes, cursor)`, `AppendNotes(notes, cursor)`, `PrependNo
 
 #### `search.go`
 
-Full-text search across users, posts, and replies — tab `search` (no number key; reached via the global `/` shortcut or `←`/`→` cycling). See `docs/34-search.md`.
+Full-text search across users, posts, and replies — tab `search` (reached via the global `/` shortcut or `←`/`→` cycling). See `docs/34-search.md`.
 
 - Three modes: query (text input) → preview (grouped, up to 8 hits per category) → type-list (one category, fully paginated). Results stay cached across mode changes.
 - `esc` peels back one level at a time — type-list → preview → query (focused) — and, from the query box (the outermost level; no result list is showing there, so there's nothing left to peel back), leaves Search entirely and returns to the screen `/` was pressed from (`App.searchReturn`, the same return-to-origin pattern as `profileReturn`/`postDetailReturn`). Also the escape hatch if a search request fails: `SetError` never changes the view, so this is otherwise the only way back to normal tab/quit navigation. `esc` always blurs the query box on its way out so a later arrival via tab-cycling (which doesn't call `FocusQuery`) never inherits a stuck focused state.
@@ -603,11 +604,22 @@ Full-text search across users, posts, and replies — tab `search` (no number ke
 Key types: `SearchModel`, `SubmitSearchMsg`, `DrillSearchTypeMsg`, `LoadMoreSearchMsg`, `ShowSearchPostMsg`, `ShowSearchReplyMsg`, `LeaveSearchMsg`  
 Key methods: `SetPreview(preview, query)`, `SetTypeResults(hitType, posts, replies, users, cursor)`, `AppendTypeResults(...)`, `FocusQuery()`, `InputFocused()`, `IsInTypeList()`, `LastQuery()`
 
+#### `jukebox.go`
+
+Feed entries with an audio attachment (`GET /v1/posts?audio=1`, or
+`genre=<genre>`), tab `jukebox` between `circ` and `journal`, reached via
+`g k` or cycling. `f` opens an app-level genre prompt; pages carry their
+genre and stale ones are dropped. Hideable from Settings ("show jukebox
+tab"). See `docs/63-jukebox.md`.
+
+Key types: `JukeboxModel`, `LoadJukeboxMsg`, `LoadMoreJukeboxMsg`, `OpenGenrePromptMsg`  
+Key methods: `SetFetching(genre)`, `SetPosts(genre, posts, cursor)`, `AppendPosts(genre, posts, cursor)`, `NeedsMore()`, `LoadMoreIfShort()`, `SelectedPostID()`, `GetFocusedURLs()`, `VisibleInlineImages()`
+
 #### `globe.go` / `globe_landmask.go`
 
 Rotating globe plotting the caller's own location plus a toggleable marker
 set for every guild they belong to (their guild plus up to five
-apprenticeships) — tab `globe`, no numeric alias (12th tab), reached via
+apprenticeships) — tab `globe`, reached via
 `g l` or cycling. See `docs/55-globe.md`.
 
 - Pure sphere-projection math (`sphereProject`/`markerScreenPos`/`landAt`) over
@@ -791,6 +803,7 @@ Permissions: `0600` (owner read/write only)
 | `imageScale` | number | `0` (= `1.0`) | Multiplier on the fullscreen image modal's display size, relative to the image's own native (1:1 pixel) size — not the terminal window. Clamped to `[0.2, 2.0]`; upscaling past native resolution is allowed (only for the modal). Also live-adjustable with `+`/`-` while the modal is open (session-only, guaranteed at least a 1-cell step per press). See `docs/46-image-modal-scale.md` |
 | `hardBreakKey` | string | `""` (= `"alt+enter"`) | Key that inserts a line break: a markdown hard line break in post/reply compose, a plain newline in the cIRC/C-Mail compose box. It is one Bubble Tea key string with a ctrl, alt or shift modifier (e.g. `"ctrl+l"`). Validated by `screens.ValidateHardBreakKey`; an invalid value falls back to `alt+enter`. Editable from the Settings screen ("line break key", captured by keypress) |
 | `hideGlobeTab` | bool | `false` | Removes the Globe tab from the tab bar/nav sidebar, arrow-key cycling, and the `g l` leader chord. Editable from the Settings screen ("show globe tab", inverted) |
+| `hideJukeboxTab` | bool | `false` | Same for the Jukebox tab and `g k`. Editable from the Settings screen ("show jukebox tab", inverted) |
 
 ---
 
@@ -830,29 +843,18 @@ All screens implement Bubble Tea's `Model` interface. `ComposeModel` is embedded
 
 ### Global
 
-Two navigation schemes reach the same 12 screens — pick whichever is faster
-for a given target. Both are derived from the single `menuTabs` slice in
-`internal/ui/layout.go`, so the numeric aliases and leader chords can never disagree
-about what a given key does.
+The leader key reaches all 13 screens. It is derived from the single
+`menuTabs` slice in `internal/ui/layout.go`, so it can never disagree with
+the tab bar.
 
-**Numeric aliases** — quick access to the first 9 screens by position on the
-tab bar:
-
-| Key | Action |
-|---|---|
-| `1` | Feed |
-| `2` | Notifications |
-| `3` | C-Mail (direct messages) |
-| `4` | CIRC (public chatrooms) |
-| `5` | Journal (private notes) |
-| `6` | Bookmarks |
-| `7` | Guilds |
-| `8` | Topics |
-| `9` | Profile |
+**Numeric aliases** are off (`numberKeysEnabled = false` in
+`internal/ui/layout_tabs.go`) since the Jukebox tab: they map by position,
+so inserting a tab shifts every number after it, and they never covered
+every tab. `screenForNumber` and its tests are kept so they can be switched
+back on.
 
 **Leader key** — `g` ("go to") arms a pending state; the very next keypress
-resolves against a mnemonic map to jump directly to any of the 12 screens,
-including Search, Settings, and Globe which have no numeric alias. An
+resolves against a mnemonic map to jump directly to any of the 13 screens. An
 unmapped follow-up key silently cancels the pending state rather than doing
 anything. The mnemonic letter is shown highlighted inline within each tab's
 label on the tab bar / nav sidebar as a hint:
@@ -863,7 +865,8 @@ label on the tab bar / nav sidebar as a hint:
 | `g n` | Notifications | `g p` | Profile |
 | `g m` | C-Mail | `g s` | Search |
 | `g i` | CIRC | `g e` | Settings |
-| `g j` | Journal | `g l` | Globe |
+| `g k` | Jukebox | `g l` | Globe |
+| `g j` | Journal | | |
 | `g b` | Bookmarks | | |
 | `g g` | Guilds | | |
 
