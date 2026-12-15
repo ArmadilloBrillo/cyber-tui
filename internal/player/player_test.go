@@ -225,6 +225,8 @@ func TestEndFile_ErrorFallsBackToFileError(t *testing.T) {
 	p.Play([]player.Track{yt("a")}, 0)
 	waitLoads(t, f, 1)
 	f.event(`{"event":"end-file","reason":"error","playlist_entry_id":1,"file_error":"loading failed"}`)
+	waitLoads(t, f, 2)
+	f.event(`{"event":"end-file","reason":"error","playlist_entry_id":2,"file_error":"loading failed"}`)
 	waitFor(t, "error", func() bool { return p.State().ErrSeq == 1 })
 	if s := p.State(); s.Err != "loading failed" || s.Active {
 		t.Errorf("err = %q active %v, want loading failed, inactive", s.Err, s.Active)
@@ -355,5 +357,43 @@ func TestChanges_Signals(t *testing.T) {
 	case <-p.Changes():
 	case <-time.After(time.Second):
 		t.Fatal("no change signal after Play")
+	}
+}
+
+func TestEndFile_StreamErrorRetriesOnce(t *testing.T) {
+	f, start := newFake(t)
+	p := player.NewWithStart(start)
+	defer p.Close()
+	p.Play([]player.Track{yt("a"), yt("b")}, 0)
+	waitLoads(t, f, 1)
+	f.event(`{"event":"end-file","reason":"error","playlist_entry_id":1,"file_error":"no audio or video data played"}`)
+	waitLoads(t, f, 2)
+	if got := f.loaded()[1]; got != yt("a").URL {
+		t.Fatalf("second load = %q, want a again", got)
+	}
+	if s := p.State(); s.ErrSeq != 0 || s.Track.Title != "a" {
+		t.Errorf("after retry: err seq %d, track %q; want 0, a", s.ErrSeq, s.Track.Title)
+	}
+	f.event(`{"event":"end-file","reason":"error","playlist_entry_id":2,"file_error":"no audio or video data played"}`)
+	waitLoads(t, f, 3)
+	if s := p.State(); s.ErrSeq != 1 || s.Track.Title != "b" {
+		t.Errorf("after second failure: err seq %d, track %q; want 1, b", s.ErrSeq, s.Track.Title)
+	}
+}
+
+func TestEndFile_RetryResetsPerTrack(t *testing.T) {
+	f, start := newFake(t)
+	p := player.NewWithStart(start)
+	defer p.Close()
+	p.Play([]player.Track{yt("a"), yt("b")}, 0)
+	waitLoads(t, f, 1)
+	f.event(`{"event":"end-file","reason":"error","playlist_entry_id":1,"file_error":"x"}`)
+	waitLoads(t, f, 2)
+	f.event(`{"event":"end-file","reason":"eof","playlist_entry_id":2}`)
+	waitLoads(t, f, 3)
+	f.event(`{"event":"end-file","reason":"error","playlist_entry_id":3,"file_error":"x"}`)
+	waitLoads(t, f, 4)
+	if got := f.loaded()[3]; got != yt("b").URL || p.State().ErrSeq != 0 {
+		t.Errorf("b was not retried: load %q, err seq %d", got, p.State().ErrSeq)
 	}
 }

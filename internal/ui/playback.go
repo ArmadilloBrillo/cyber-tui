@@ -79,39 +79,39 @@ func (a *App) playSelectedTrack() (*App, tea.Cmd, bool) {
 	return a, cmd, true
 }
 
-// renderNowPlaying draws the player line for the separator row. When narrow,
-// volume goes first, then the time, then the title is cut.
+// renderNowPlaying draws the player at its natural width, at most width
+// columns: controls, title and artist, time, volume. When narrow, volume
+// goes first, then the time, then the title is cut.
 func renderNowPlaying(s player.State, width int) string {
-	left := s.Track.Title
-	if left == "" {
-		left = "untitled"
+	toggle := "⏸"
+	if s.Paused {
+		toggle = "▶"
+	}
+	left := "⏮  " + toggle + "  ⏭   "
+	if s.Loading {
+		left += "loading… "
+	}
+	if s.Track.Title == "" {
+		left += "untitled"
+	} else {
+		left += s.Track.Title
 	}
 	if s.Track.Artist != "" {
 		left += " · " + s.Track.Artist
-	}
-	switch {
-	case s.Loading:
-		left = "♫ loading… " + left
-	case s.Paused:
-		left = "♫ paused " + left
-	default:
-		left = "♫ " + left
 	}
 	var right []string
 	if !s.Loading && s.Duration > 0 {
 		right = append(right, clock(s.Pos)+" / "+clock(s.Duration))
 	}
 	right = append(right, fmt.Sprintf("vol %d", s.Volume))
-	const gap = 3
-	for len(right) > 0 && lipgloss.Width(left)+gap+lipgloss.Width(strings.Join(right, "   ")) > width {
+	const gap = "   "
+	for len(right) > 0 && lipgloss.Width(left+gap+strings.Join(right, gap)) > width {
 		right = right[:len(right)-1]
 	}
 	if len(right) == 0 {
 		return theme.Highlight.Render(ansi.Truncate(left, max(0, width), "…"))
 	}
-	r := strings.Join(right, "   ")
-	pad := width - lipgloss.Width(left) - lipgloss.Width(r)
-	return theme.Highlight.Render(left) + strings.Repeat(" ", pad) + theme.Subtle.Render(r)
+	return theme.Highlight.Render(left) + gap + theme.Subtle.Render(strings.Join(right, gap))
 }
 
 // clock formats seconds as m:ss, or h:mm:ss from an hour.

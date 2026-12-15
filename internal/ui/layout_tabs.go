@@ -188,15 +188,29 @@ func (l TabsLayout) renderTabBar(a *App) string {
 }
 
 // renderSeparatorRow fills the blank row below the tab bar: the feed's
-// "N new entries" label while it shows, else the now-playing bar.
+// "N new entries" label on the left and the player centred on the row. The
+// player moves right to clear the label, and gives way to it when the row is
+// too narrow for both.
 func (l TabsLayout) renderSeparatorRow(a *App) string {
-	if label := l.renderFeedPendingBar(a); label != "" {
+	label := l.renderFeedPendingBar(a)
+	if !a.playerState.Active {
 		return label
 	}
-	if a.playerState.Active {
-		return renderNowPlaying(a.playerState, a.width)
+	const gap, minBar = 2, 24
+	lw := lipgloss.Width(label)
+	avail := a.width
+	if lw > 0 {
+		avail -= lw + gap
+		if avail < minBar {
+			return label
+		}
 	}
-	return ""
+	bar := renderNowPlaying(a.playerState, avail)
+	start := (a.width - lipgloss.Width(bar)) / 2
+	if lw > 0 {
+		start = max(start, lw+gap)
+	}
+	return label + strings.Repeat(" ", max(0, start-lw)) + bar
 }
 
 // renderFeedPendingBar returns the "N new entries" message while posts are

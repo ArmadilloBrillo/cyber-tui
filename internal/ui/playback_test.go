@@ -29,10 +29,12 @@ func (f *fakePlayer) Play(tracks []player.Track, start int) error {
 	f.tracks, f.start = tracks, start
 	return f.playErr
 }
-func (f *fakePlayer) TogglePause()             { f.calls = append(f.calls, "pause") }
-func (f *fakePlayer) Next()                    { f.calls = append(f.calls, "next") }
-func (f *fakePlayer) Prev()                    { f.calls = append(f.calls, "prev") }
-func (f *fakePlayer) Volume(d int)             { f.calls = append(f.calls, map[int]string{5: "vol+", -5: "vol-"}[d]) }
+func (f *fakePlayer) TogglePause() { f.calls = append(f.calls, "pause") }
+func (f *fakePlayer) Next()        { f.calls = append(f.calls, "next") }
+func (f *fakePlayer) Prev()        { f.calls = append(f.calls, "prev") }
+func (f *fakePlayer) Volume(d int) {
+	f.calls = append(f.calls, map[int]string{5: "vol+", -5: "vol-"}[d])
+}
 func (f *fakePlayer) Stop()                    { f.calls = append(f.calls, "stop") }
 func (f *fakePlayer) State() player.State      { return f.state }
 func (f *fakePlayer) Changes() <-chan struct{} { return f.changes }
@@ -201,12 +203,36 @@ func TestSeparatorRow_BarOnlyWhilePlaying(t *testing.T) {
 	a.width = 80
 	a.active = screenJukebox
 	a.playerState = player.State{Active: true, Track: player.Track{Title: "One"}, Volume: 100}
-	if got := ansi.Strip((TabsLayout{}).renderSeparatorRow(&a)); !strings.Contains(got, "♫ One") {
-		t.Errorf("row = %q, want the bar", got)
+	got := ansi.Strip((TabsLayout{}).renderSeparatorRow(&a))
+	bar := ansi.Strip(renderNowPlaying(a.playerState, 80))
+	if want := strings.Repeat(" ", (80-lipgloss.Width(bar))/2) + bar; got != want {
+		t.Errorf("row = %q, want the bar centred %q", got, want)
 	}
 	a.playerState = player.State{}
 	if got := (TabsLayout{}).renderSeparatorRow(&a); got != "" {
 		t.Errorf("row = %q, want empty when nothing plays", got)
+	}
+}
+
+func TestSeparatorRow_FeedLabelAndBar(t *testing.T) {
+	a, _ := appWithPlayer()
+	a.active = screenFeed
+	a.feed = a.feed.SetPendingNew([]model.Post{{ID: "p1"}, {ID: "p2"}, {ID: "p3"}})
+	label := ansi.Strip((TabsLayout{}).renderFeedPendingBar(&a))
+	if label == "" {
+		t.Fatal("no pending label staged")
+	}
+	a.playerState = player.State{Active: true, Track: player.Track{Title: "A long enough title to need room", Artist: "Ramones"}, Volume: 100}
+
+	a.width = 120
+	got := ansi.Strip((TabsLayout{}).renderSeparatorRow(&a))
+	if !strings.HasPrefix(got, label+"  ") || !strings.Contains(got, "⏮  ⏸  ⏭   A long") || lipgloss.Width(got) > a.width {
+		t.Errorf("wide row = %q", got)
+	}
+
+	a.width = lipgloss.Width(label) + 2 + 23
+	if got := ansi.Strip((TabsLayout{}).renderSeparatorRow(&a)); got != label {
+		t.Errorf("narrow row = %q, want the label only", got)
 	}
 }
 
@@ -217,9 +243,10 @@ func TestRenderNowPlaying_Widths(t *testing.T) {
 		width      int
 		has, hasnt []string
 	}{
-		{100, []string{"♫ Merry Christmas", "· Ramones", "1:12 / 3:05", "vol 60"}, nil},
-		{75, []string{"1:12 / 3:05"}, []string{"vol 60"}},
-		{40, []string{"♫ Merry", "…"}, []string{"1:12", "vol"}},
+		{88, []string{"⏮  ⏸  ⏭   Merry Christmas", "· Ramones", "1:12 / 3:05", "vol 60"}, nil},
+		{87, []string{"1:12 / 3:05"}, []string{"vol 60"}},
+		{78, []string{"· Ramones"}, []string{"1:12", "vol"}},
+		{40, []string{"⏮  ⏸  ⏭   Merry", "…"}, []string{"Ramones", "1:12", "vol"}},
 	}
 	for _, c := range cases {
 		got := ansi.Strip(renderNowPlaying(s, c.width))
@@ -241,13 +268,13 @@ func TestRenderNowPlaying_Widths(t *testing.T) {
 
 func TestRenderNowPlaying_States(t *testing.T) {
 	base := player.Track{Title: "T"}
-	if got := ansi.Strip(renderNowPlaying(player.State{Active: true, Loading: true, Duration: 10, Track: base}, 80)); !strings.HasPrefix(got, "♫ loading… T") || strings.Contains(got, "0:10") {
+	if got := ansi.Strip(renderNowPlaying(player.State{Active: true, Loading: true, Duration: 10, Track: base}, 80)); !strings.HasPrefix(got, "⏮  ⏸  ⏭   loading… T") || strings.Contains(got, "0:10") {
 		t.Errorf("loading: %q", got)
 	}
-	if got := ansi.Strip(renderNowPlaying(player.State{Active: true, Paused: true, Track: base}, 80)); !strings.HasPrefix(got, "♫ paused T") {
+	if got := ansi.Strip(renderNowPlaying(player.State{Active: true, Paused: true, Track: base}, 80)); !strings.HasPrefix(got, "⏮  ▶  ⏭   T") {
 		t.Errorf("paused: %q", got)
 	}
-	if got := ansi.Strip(renderNowPlaying(player.State{Active: true}, 80)); !strings.HasPrefix(got, "♫ untitled") {
+	if got := ansi.Strip(renderNowPlaying(player.State{Active: true}, 80)); !strings.HasPrefix(got, "⏮  ⏸  ⏭   untitled") {
 		t.Errorf("untitled: %q", got)
 	}
 }

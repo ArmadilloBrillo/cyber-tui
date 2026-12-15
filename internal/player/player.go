@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"log"
 	"net"
 	neturl "net/url"
 	"os/exec"
@@ -94,6 +95,7 @@ type Player struct {
 	pending int            // loadfile commands not yet answered
 	wantID  int            // playlist_entry_id of the latest loadfile
 	ytdlErr string         // last ytdl_hook "ERROR:" line for the current track
+	retried bool           // the current track failed once and was loaded again
 	queue   []Track
 	state   State
 
@@ -228,7 +230,7 @@ func (p *Player) connect() error {
 	for i, name := range []string{"time-pos", "duration", "pause"} {
 		p.send("", "observe_property", i+1, name)
 	}
-	p.send("", "request_log_messages", "error")
+	p.send("", "request_log_messages", "warn")
 	p.send("", "set_property", "volume", p.state.Volume)
 	go p.read(c)
 	return nil
@@ -241,6 +243,7 @@ func (p *Player) load(i int) {
 	p.state.Pos, p.state.Duration = 0, 0
 	p.state.Track, p.state.Index, p.state.Count = p.queue[i], i, len(p.queue)
 	p.ytdlErr = ""
+	p.retried = false
 	p.pending++
 	p.send("loadfile", "loadfile", p.queue[i].URL, "replace")
 	p.notify()
@@ -328,6 +331,7 @@ func (p *Player) handle(m wireMsg) {
 		p.state.Loading = false
 		p.notify()
 	case "log-message":
+		log.Printf("mpv: [%s] %s", m.Prefix, strings.TrimSpace(m.Text))
 		if m.Prefix == "ytdl_hook" && strings.HasPrefix(m.Text, "ERROR:") {
 			p.ytdlErr = strings.TrimSpace(m.Text)
 		}
@@ -390,6 +394,15 @@ func (p *Player) endFile(m wireMsg) {
 	case "eof":
 		p.advance()
 	case "error":
+		log.Printf("mpv: track failed: %s (ytdl: %q)", m.FileError, p.ytdlErr)
+		// A stream that opened but played nothing often plays on a second
+		// try (yt-dlp resolves a fresh stream URL). yt-dlp's own errors
+		// (removed, private) do not change, so those skip at once.
+		if p.ytdlErr == "" && !p.retried {
+			p.load(p.state.Index)
+			p.retried = true
+			return
+		}
 		msg := p.ytdlErr
 		if msg == "" {
 			msg = m.FileError
