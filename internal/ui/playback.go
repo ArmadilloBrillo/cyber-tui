@@ -47,7 +47,7 @@ func (a *App) handlePlayerChanged() (*App, tea.Cmd) {
 	if s := a.playerState; s.ErrSeq > a.playerErrSeq {
 		a.playerErrSeq = s.ErrSeq
 		var n tea.Cmd
-		*a, n = a.notify(notifyWarn, "track failed: "+strings.TrimPrefix(s.Err, "ERROR: "))
+		*a, n = a.notify(notifyWarn, s.Err)
 		cmd = tea.Batch(cmd, n)
 	}
 	return a, cmd

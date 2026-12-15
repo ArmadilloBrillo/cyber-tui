@@ -210,7 +210,7 @@ func TestEndFile_ErrorShowsYtdlMessageAndSkips(t *testing.T) {
 	f.event(`{"event":"end-file","reason":"error","playlist_entry_id":1,"file_error":"unrecognized file format"}`)
 	waitLoads(t, f, 2)
 	s := p.State()
-	if s.Err != "ERROR: [youtube] a: This video is unavailable" || s.ErrSeq != 1 {
+	if s.Err != "track failed: [youtube] a: This video is unavailable" || s.ErrSeq != 1 {
 		t.Errorf("err = %q seq %d", s.Err, s.ErrSeq)
 	}
 	if s.Track.Title != "b" {
@@ -228,8 +228,8 @@ func TestEndFile_ErrorFallsBackToFileError(t *testing.T) {
 	waitLoads(t, f, 2)
 	f.event(`{"event":"end-file","reason":"error","playlist_entry_id":2,"file_error":"loading failed"}`)
 	waitFor(t, "error", func() bool { return p.State().ErrSeq == 1 })
-	if s := p.State(); s.Err != "loading failed" || s.Active {
-		t.Errorf("err = %q active %v, want loading failed, inactive", s.Err, s.Active)
+	if s := p.State(); s.Err != "track failed: loading failed" || s.Active {
+		t.Errorf("err = %q active %v, want track failed: loading failed, inactive", s.Err, s.Active)
 	}
 }
 
@@ -438,5 +438,91 @@ func TestAppend_IgnoredWhenStopped(t *testing.T) {
 	p.Append([]player.Track{yt("a")})
 	if s := p.State(); s.Active || s.Count != 0 {
 		t.Errorf("stopped player grew: active %v count %d", s.Active, s.Count)
+	}
+}
+
+func TestEndFile_YtdlMissingStops(t *testing.T) {
+	f, start := newFake(t)
+	p := player.NewWithStart(start)
+	defer p.Close()
+	p.Play([]player.Track{yt("a"), yt("b")}, 0)
+	waitLoads(t, f, 1)
+	f.event(`{"event":"log-message","prefix":"ytdl_hook","level":"error","text":"Subprocess failed: init\n"}`)
+	f.event(`{"event":"log-message","prefix":"ytdl_hook","level":"error","text":"youtube-dl failed: not found or not enough permissions\n"}`)
+	f.event(`{"event":"end-file","reason":"error","playlist_entry_id":1,"file_error":"unrecognized file format"}`)
+	waitFor(t, "stop", func() bool { return !p.State().Active })
+	settle()
+	s := p.State()
+	if s.Err != player.YtdlMissing || s.ErrSeq != 1 {
+		t.Errorf("err = %q seq %d, want YtdlMissing, 1", s.Err, s.ErrSeq)
+	}
+	if n := len(f.loaded()); n != 1 {
+		t.Errorf("%d loadfile commands, want 1 (no retry, no skip)", n)
+	}
+}
+
+// failTrack makes the track loaded as entry id fail with a yt-dlp error, so
+// it is skipped without a retry.
+func failTrack(f *fakeMPV, id int) {
+	f.event(`{"event":"log-message","prefix":"ytdl_hook","level":"error","text":"ERROR: [youtube] x: Requested format is not available\n"}`)
+	f.event(fmt.Sprintf(`{"event":"end-file","reason":"error","playlist_entry_id":%d,"file_error":"unrecognized file format"}`, id))
+}
+
+func TestFail_StopsAfterThreeInARow(t *testing.T) {
+	f, start := newFake(t)
+	p := player.NewWithStart(start)
+	defer p.Close()
+	p.Play([]player.Track{yt("a"), yt("b"), yt("c"), yt("d")}, 0)
+	for i := 1; i <= 3; i++ {
+		waitLoads(t, f, i)
+		failTrack(f, i)
+	}
+	waitFor(t, "stop", func() bool { return !p.State().Active })
+	settle()
+	s := p.State()
+	if s.Err != "stopped after 3 failed tracks: [youtube] x: Requested format is not available" || s.ErrSeq != 3 {
+		t.Errorf("err = %q seq %d", s.Err, s.ErrSeq)
+	}
+	if n := len(f.loaded()); n != 3 {
+		t.Errorf("%d loadfile commands, want 3 (d never loaded)", n)
+	}
+}
+
+func TestFail_PlayingTrackResetsCount(t *testing.T) {
+	f, start := newFake(t)
+	p := player.NewWithStart(start)
+	defer p.Close()
+	p.Play([]player.Track{yt("a"), yt("b"), yt("c"), yt("d"), yt("e")}, 0)
+	waitLoads(t, f, 1)
+	failTrack(f, 1)
+	waitLoads(t, f, 2)
+	failTrack(f, 2)
+	waitLoads(t, f, 3)
+	f.event(`{"event":"property-change","id":1,"name":"time-pos","data":1.5}`)
+	f.event(`{"event":"end-file","reason":"eof","playlist_entry_id":3}`)
+	waitLoads(t, f, 4)
+	failTrack(f, 4)
+	waitLoads(t, f, 5)
+	if s := p.State(); !s.Active || s.Track.Title != "e" {
+		t.Errorf("active %v track %q; want still playing e", s.Active, s.Track.Title)
+	}
+}
+
+func TestFail_PlayResetsCount(t *testing.T) {
+	f, start := newFake(t)
+	p := player.NewWithStart(start)
+	defer p.Close()
+	p.Play([]player.Track{yt("a"), yt("b"), yt("c")}, 0)
+	waitLoads(t, f, 1)
+	failTrack(f, 1)
+	waitLoads(t, f, 2)
+	failTrack(f, 2)
+	waitLoads(t, f, 3)
+	p.Play([]player.Track{yt("x"), yt("y")}, 0)
+	waitLoads(t, f, 4)
+	failTrack(f, 4)
+	waitLoads(t, f, 5)
+	if s := p.State(); !s.Active || s.Track.Title != "y" {
+		t.Errorf("active %v track %q; want playing y after a fresh P", s.Active, s.Track.Title)
 	}
 }

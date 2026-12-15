@@ -177,7 +177,7 @@ func TestPlayKey_SSH(t *testing.T) {
 
 func TestPlayerChanged_ErrorToastOnce(t *testing.T) {
 	a, f := appWithPlayer()
-	f.state = player.State{Active: true, Err: "ERROR: [youtube] x: This video is unavailable", ErrSeq: 1}
+	f.state = player.State{Active: true, Err: "track failed: [youtube] x: This video is unavailable", ErrSeq: 1}
 	a2, _ := a.handlePlayerChanged()
 	if a2.notifyText != "track failed: [youtube] x: This video is unavailable" {
 		t.Errorf("notify %q", a2.notifyText)
@@ -459,5 +459,14 @@ func TestRenderNowPlaying_OneReversedStyle(t *testing.T) {
 	want := theme.Highlight.Reverse(true).Render(ansi.Strip(got))
 	if got != want {
 		t.Errorf("bar is not one reversed span:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestPlayerChanged_YtdlMissingShown(t *testing.T) {
+	a, f := appWithPlayer()
+	f.state = player.State{Err: player.YtdlMissing, ErrSeq: 1}
+	a2, _ := a.handlePlayerChanged()
+	if a2.notifyText != player.YtdlMissing {
+		t.Errorf("notify %q, want %q", a2.notifyText, player.YtdlMissing)
 	}
 }

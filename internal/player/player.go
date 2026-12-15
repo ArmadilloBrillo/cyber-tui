@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	neturl "net/url"
@@ -25,6 +26,9 @@ var (
 	// ErrNotAllowed means the track's origin or host is not playable.
 	ErrNotAllowed = errors.New("player: track not playable")
 )
+
+// YtdlMissing is State.Err when mpv could not run yt-dlp; playback stops.
+const YtdlMissing = "yt-dlp not found, install it to play YouTube tracks"
 
 // --ytdl-format because --vid=no alone may still fetch video; --sid=no
 // because ytdl_hook otherwise fetches every subtitle track.
@@ -77,8 +81,8 @@ type State struct {
 	Track    Track
 	Index    int // position of Track in the queue
 	Count    int // queue length
-	// Err is the last track error; ErrSeq increases with each one, so the UI
-	// can tell a new error from one it has shown.
+	// Err is the last track error, ready to show; ErrSeq increases with
+	// each one, so the UI can tell a new error from one it has shown.
 	Err    string
 	ErrSeq int
 }
@@ -96,6 +100,8 @@ type Player struct {
 	wantID  int            // playlist_entry_id of the latest loadfile
 	ytdlErr string         // last ytdl_hook "ERROR:" line for the current track
 	retried bool           // the current track failed once and was loaded again
+	noYtdl  bool           // ytdl_hook could not run yt-dlp for the current track
+	fails   int            // tracks failed in a row
 	queue   []Track
 	state   State
 
@@ -159,6 +165,7 @@ func (p *Player) Play(tracks []Track, start int) error {
 		}
 	}
 	p.queue = queue
+	p.fails = 0
 	p.load(idx)
 	return nil
 }
@@ -262,6 +269,7 @@ func (p *Player) load(i int) {
 	p.state.Track, p.state.Index, p.state.Count = p.queue[i], i, len(p.queue)
 	p.ytdlErr = ""
 	p.retried = false
+	p.noYtdl = false
 	p.pending++
 	p.send("loadfile", "loadfile", p.queue[i].URL, "replace")
 	p.notify()
@@ -353,6 +361,9 @@ func (p *Player) handle(m wireMsg) {
 		if m.Prefix == "ytdl_hook" && strings.HasPrefix(m.Text, "ERROR:") {
 			p.ytdlErr = strings.TrimSpace(m.Text)
 		}
+		if m.Prefix == "ytdl_hook" && strings.Contains(m.Text, "youtube-dl failed: not found") {
+			p.noYtdl = true
+		}
 	case "end-file":
 		p.endFile(m)
 	}
@@ -384,6 +395,9 @@ func (p *Player) property(m wireMsg) {
 	case "time-pos":
 		var f float64
 		json.Unmarshal(m.Data, &f) // no data while nothing is loaded: stays 0
+		if f > 0 {
+			p.fails = 0 // the track plays
+		}
 		old := int(p.state.Pos)
 		p.state.Pos = f
 		if int(f) == old {
@@ -413,6 +427,14 @@ func (p *Player) endFile(m wireMsg) {
 		p.advance()
 	case "error":
 		log.Printf("mpv: track failed: %s (ytdl: %q)", m.FileError, p.ytdlErr)
+		// Without yt-dlp every YouTube track fails at once; skipping would
+		// run through the whole queue and keep fetching pages.
+		if p.noYtdl {
+			p.state.Err = YtdlMissing
+			p.state.ErrSeq++
+			p.clear()
+			return
+		}
 		// A stream that opened but played nothing often plays on a second
 		// try (yt-dlp resolves a fresh stream URL). yt-dlp's own errors
 		// (removed, private) do not change, so those skip at once.
@@ -429,9 +451,21 @@ func (p *Player) endFile(m wireMsg) {
 	}
 }
 
+// maxFails is how many tracks in a row may fail before playback stops: an
+// outdated yt-dlp or no network fails every track, and skipping would run
+// through the whole queue and keep fetching pages.
+const maxFails = 3
+
 func (p *Player) fail(msg string) {
-	p.state.Err = msg
+	msg = strings.TrimPrefix(msg, "ERROR: ")
+	p.fails++
 	p.state.ErrSeq++
+	if p.fails >= maxFails {
+		p.state.Err = fmt.Sprintf("stopped after %d failed tracks: %s", maxFails, msg)
+		p.clear()
+		return
+	}
+	p.state.Err = "track failed: " + msg
 	p.advance()
 }
 
