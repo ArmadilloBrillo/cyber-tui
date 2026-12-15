@@ -138,7 +138,7 @@ func TestPlayKey_PlaysJukeboxSnapshot(t *testing.T) {
 	}
 }
 
-func TestPlayKey_OnlyOnJukebox(t *testing.T) {
+func TestPlayKey_NotOnGuilds(t *testing.T) {
 	a, f := appWithPlayer()
 	a.active = screenGuilds
 	press(&a, keyMsg("P"))
@@ -551,5 +551,91 @@ func TestPlaybackSetting_FromConfig(t *testing.T) {
 	}
 	if newTestApp().WithSavedPreferences(config.Config{NoAudioPlayback: true}).audioPlayback {
 		t.Error("NoAudioPlayback in config left playback on")
+	}
+}
+
+func audioPost(id string, tracks ...string) model.Post {
+	p := model.Post{ID: id, Content: "listening"}
+	for _, t := range tracks {
+		p.Attachments = append(p.Attachments, model.Attachment{Type: "audio", Origin: "latex", Src: "https://latex.gg/share/" + t + ".mp3", Title: t})
+	}
+	return p
+}
+
+func feedApp(posts ...model.Post) (App, *fakePlayer) {
+	a, f := appWithPlayer()
+	a.active = screenFeed
+	a.feed = a.feed.SetPosts(posts, "")
+	return a, f
+}
+
+func TestPlayKey_FeedPlaysOnlyThatTrack(t *testing.T) {
+	a, f := feedApp(audioPost("1", "first", "second"), audioPost("2", "other"))
+	a.queueGenre, a.queueCursor = "rnb", "c9"
+	a2, _ := press(&a, keyMsg("P"))
+	if len(f.tracks) != 1 || f.tracks[0].Title != "first" || f.start != 0 {
+		t.Fatalf("Play(%v, %d), want only the post's first track", f.tracks, f.start)
+	}
+	if a2.queueGenre != "" || a2.queueCursor != "" {
+		t.Errorf("queue genre %q cursor %q, want none: nothing should follow", a2.queueGenre, a2.queueCursor)
+	}
+}
+
+func TestPlayKey_FeedPostWithoutAudio(t *testing.T) {
+	a, f := feedApp(model.Post{ID: "1", Content: "no music"})
+	press(&a, keyMsg("P"))
+	if len(f.calls) != 0 {
+		t.Errorf("player used for a post without audio: %v", f.calls)
+	}
+}
+
+func TestPlayKey_FeedPlaybackOffOpensBrowser(t *testing.T) {
+	a, f := feedApp(audioPost("1", "first"))
+	a.audioPlayback = false
+	_, cmd := press(&a, keyMsg("P"))
+	if len(f.calls) != 0 || cmd == nil {
+		t.Errorf("calls %v cmd %v; want no player call and a browser command", f.calls, cmd != nil)
+	}
+}
+
+func TestPlayKey_PostDetailPlaysThePostsTrack(t *testing.T) {
+	a, f := appWithPlayer()
+	a.active = screenPostDetail
+	a.postDetail = a.postDetail.SetPost(audioPost("1", "song"))
+	a2, _ := press(&a, keyMsg("P"))
+	if len(f.tracks) != 1 || f.tracks[0].Title != "song" {
+		t.Fatalf("Play(%v), want the post's track", f.tracks)
+	}
+	if a2.queueCursor != "" {
+		t.Errorf("queue cursor %q, want none", a2.queueCursor)
+	}
+}
+
+func TestPlayHint_FeedAndPostDetail(t *testing.T) {
+	hasP := func(a App) bool {
+		for _, h := range (TabsLayout{}).screenHints(&a) {
+			if h.key == "P" {
+				return true
+			}
+		}
+		return false
+	}
+	a, _ := feedApp(audioPost("1", "song"))
+	if !hasP(a) {
+		t.Error("feed: no P hint on an audio post")
+	}
+	a.audioPlayback = false
+	if hasP(a) {
+		t.Error("feed: P hint with playback off")
+	}
+	b, _ := feedApp(model.Post{ID: "1"})
+	if hasP(b) {
+		t.Error("feed: P hint on a post without audio")
+	}
+	c, _ := appWithPlayer()
+	c.active = screenPostDetail
+	c.postDetail = c.postDetail.SetPost(audioPost("1", "song"))
+	if !hasP(c) {
+		t.Error("post detail: no P hint on an audio post")
 	}
 }

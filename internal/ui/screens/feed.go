@@ -1086,6 +1086,17 @@ func (m FeedModel) SelectedPostID() string {
 	return visible[m.selectedIndex].ID
 }
 
+// SelectedTrack returns the selected post's first audio attachment, the one
+// its track block shows.
+func (m FeedModel) SelectedTrack() (model.Attachment, bool) {
+	visible := m.visiblePosts()
+	if m.selectedIndex < 0 || m.selectedIndex >= len(visible) {
+		return model.Attachment{}, false
+	}
+	a, _, ok := splitFirstAudio(visible[m.selectedIndex].Attachments)
+	return a, ok
+}
+
 // ansiTruncate truncates s to at most maxWidth terminal columns, appending "…" if truncated.
 // Operates on plain text (no ANSI codes in post titles or raw content first lines).
 func ansiTruncate(s string, maxWidth int) string {

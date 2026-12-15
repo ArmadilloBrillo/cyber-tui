@@ -1432,8 +1432,11 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 			return a, nil, true
 		}
 	case "P":
-		if a.active == screenJukebox {
-			return a.playSelectedTrack()
+		// Guilds uses P for promote, so only these screens.
+		if a.active == screenJukebox || a.active == screenFeed || a.active == screenPostDetail {
+			if a2, cmd, ok := a.playSelectedTrack(); ok {
+				return a2, cmd, true
+			}
 		}
 	case "s", "ctrl+y", "S", ">", "<", "]", "[":
 		if a.playerOn() && a.active != screenLogin {

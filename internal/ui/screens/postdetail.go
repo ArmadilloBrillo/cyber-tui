@@ -244,6 +244,13 @@ func (m PostDetailModel) HasPost() bool { return m.post.ID != "" }
 // post before the request resolved.
 func (m PostDetailModel) PostID() string { return m.post.ID }
 
+// Track returns the post's first audio attachment, the one its track block
+// shows. Replies' tracks are not included.
+func (m PostDetailModel) Track() (model.Attachment, bool) {
+	a, _, ok := splitFirstAudio(m.post.Attachments)
+	return a, ok
+}
+
 // Close resets PostDetailModel back to "no post open" — called on Esc or on
 // re-navigating to the post's own origin tab (the escape hatch out of a
 // persisted PostDetail — see activateScreen). Preserves layout/broadcast-only
