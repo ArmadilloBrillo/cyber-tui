@@ -7,10 +7,10 @@ Jukebox tab. It uses the API v0.9.7 filters on `GET /v1/posts`: `audio=1`
 for every track, or `genre=<genre>` for one genre (`genre` implies
 `audio=1`; the server ignores case and treats spaces as hyphens).
 
-The TUI has no audio output, so there is no playback. A track opens in the
-browser with `o`, the same as from the feed. Local playback through `mpv` is
-in the backlog (`docs/00-youtube-audio-player-idea.md`); it cannot work over
-SSH.
+Tracks play in the TUI through a background `mpv` in local mode: `P` plays
+the selected track and queues the rest (see "Playback"). Over SSH, without
+mpv, or with "play music in app" off, a track opens in the browser instead,
+and `o` opens it there at any time.
 
 The tab sits between `circ` and `journal` and opens with `g k`. It can be
 hidden in Settings ("show jukebox tab", display group), a local-only
@@ -143,6 +143,7 @@ post detail and replies. Plan: `docs/plan-feed-track-covers.md`.
 | `pgup` / `pgdown` | Move by a page |
 | `↑` at the top | Refresh from the first page |
 | `enter` | Open the post |
+| `P` | Play the selected track and queue the rest (see "Playback") |
 | `o` / `O` | Open a link from the selected post (the track URL included) |
 | `f` | Filter by genre: opens a prompt prefilled with the current genre; empty clears it |
 
@@ -169,6 +170,102 @@ post detail and replies. Plan: `docs/plan-feed-track-covers.md`.
 
 ---
 
+## Playback
+
+Local mode only, on Linux and macOS (macOS not tried on hardware). Needs
+`mpv` on PATH, and `yt-dlp` for YouTube tracks; latex.gg MP3s play without
+it. Plan, spike results and design notes: `docs/plan-mpv-player.md`.
+
+### Starting
+
+| Where | `P` plays | Then |
+|---|---|---|
+| Jukebox | The selected track | The rest of the list, then further pages of the Jukebox's genre at the time `P` was pressed |
+| Feed | The selected post's first track | Nothing |
+| Post detail | The post's first track (not replies') | Nothing |
+
+`P` always replaces the queue. Guilds keeps `P` for promote; other screens
+have no `P`.
+
+### The queue
+
+- Built from the Jukebox list as shown: NSFW and muted-topic filters
+  apply, posts with two tracks give both.
+- When the current track is within 2 of the end, the next page of the
+  queue's genre is fetched and appended with the same filters. A page that
+  is all filtered out leads to the next one.
+- Refreshing the Jukebox or changing its genre does not touch a running
+  queue; it keeps fetching its own genre. Pages fetched for an earlier queue
+  are dropped.
+- A failed page fetch stops the queue growing until the next `P`.
+- Only YouTube hosts (`youtube.com`, `www.`, `m.`, `music.youtube.com`,
+  `youtu.be`) and `latex.gg` are played; other tracks are left out.
+
+### Keys
+
+Work on every tab, except Login. While a text box has focus only `ctrl+y`
+works, so in cIRC and C-Mail conversations that is the only one.
+
+| Key | Action |
+|---|---|
+| `s` / `ctrl+y` | Pause / resume |
+| `S` | Stop and clear the queue |
+| `<` / `>` | Previous / next track |
+| `[` / `]` | Volume down / up by 5 |
+
+### Now-playing bar
+
+In the row under the tab bar, centred, one block in reverse video of the
+theme's highlight colour:
+
+```
+ ⏮  ⏸  ⏭   [punk]  Merry Christmas (I Don't Wanna Fight Tonight) · Ramones   1:12 / 3:05   vol 100
+```
+
+- ▶ replaces ⏸ while paused; "loading…" precedes the title while a track
+  loads.
+- `[genre]` is the queue's genre, shown on every tab; none for a Feed or
+  post detail track, or an unfiltered Jukebox.
+- On the Feed, the "↑ load N new entries ↑" label stays on the left and the
+  bar moves right to clear it; when the row is too narrow for both, only the
+  label shows.
+- When narrow, volume is dropped first, then the time, then the title is
+  cut. It never wraps.
+
+### Failures
+
+| Case | What happens |
+|---|---|
+| mpv not on PATH, or Windows | Toast, the track opens in the browser |
+| SSH session | Toast "Playback is disabled in SSH sessions" |
+| Track host not allowed | Toast "this track can't be played here" |
+| Stream opened but nothing played | Loaded once more without a toast; a second failure counts as a failed track |
+| yt-dlp error (removed, private) | Toast "track failed: …", next track |
+| yt-dlp missing | Playback stops: "yt-dlp not found, install it to play YouTube tracks" |
+| 3 tracks in a row fail (for example an outdated yt-dlp, no network) | Playback stops: "stopped after 3 failed tracks: …" |
+
+A track that starts playing resets the failure count, and so does `P`.
+With `"debug": true` in the config, mpv's warnings and every failed track
+go to the debug log.
+
+### Setting
+
+"play music in app" in the Settings "media" group (local-only, on by
+default; config `noAudioPlayback`). Off: `P` opens the track in the
+browser, the player keys are not bound, and the help section and `P`
+hints are hidden. Turning it off while a track plays stops it. See
+`docs/17-settings.md`.
+
+### Process
+
+mpv runs with `--input-ipc-client=fd://3` on a close-on-exec socketpair:
+no socket file, and mpv quits when the TUI exits or is killed. It starts on
+the first `P` and stays idle between tracks. Code: `internal/player`
+(process, IPC, queue), `internal/ui/playback.go` (keys, queue pages, bar),
+`internal/ui/musicplayer.go` (the interface App uses, faked in tests).
+
+---
+
 ## Data flow
 
 | Step | Code |
@@ -186,7 +283,9 @@ post detail and replies. Plan: `docs/plan-feed-track-covers.md`.
 
 ## Not done
 
-- Playback (see above).
+- Playback on Windows (needs an inherited pipe handle and a Job Object).
+- Seek, mute, a history or up-next panel, radio, shuffle, repeat.
+- `P` in Guilds, Topics, Search and Bookmarks.
 - A genre picker: the API has no endpoint that lists genres, so the genre is
   typed.
 - Opening `cyberspace.online/jukebox` links in the tab (`routeURL`); they

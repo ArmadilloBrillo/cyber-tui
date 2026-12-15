@@ -4,8 +4,11 @@ Branch: `feature/mpv-player`, from `dev`.
 
 ## Status
 
-Plan reviewed once (2026-12-15). Phase 1 (spike) done, see "Phase 1
-results". Phases 2 to 5 not started.
+All phases done (2026-12-15): merged in PR #242, follow-ups (stop on
+missing yt-dlp and after 3 failed tracks, the "play music in app" setting,
+`P` on the Feed and post detail) in PR #243. Changes after the live check
+are noted in the sections below. Final description: `docs/63-jukebox.md`,
+"Playback".
 
 ## Goal
 

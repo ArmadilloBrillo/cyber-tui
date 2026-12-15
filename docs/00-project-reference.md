@@ -39,6 +39,10 @@ cyber-tui/
 │   │   ├── client.go            # Firebase RTDB REST + SSE client
 │   │   ├── jwt.go               # JWT decode for RTDB project ID
 │   │   └── client_test.go       # RTDB client tests
+│   ├── player/
+│   │   ├── player.go            # mpv-backed player: JSON IPC client, queue, state
+│   │   ├── start_unix.go        # Starts mpv over a close-on-exec socketpair
+│   │   └── start_other.go       # Windows: not supported yet
 │   ├── ssh/
 │   │   └── server.go            # SSH server (Wish)
 │   └── ui/
@@ -298,6 +302,32 @@ SSH mode is experimental and unauthenticated; startup warns accordingly. The SSH
 #### `check.go`
 
 `Latest(ctx) (Release, error)` fetches GitHub's latest-release API and returns `{TagName, HTMLURL}`. Dedicated HTTP client (8s timeout, identifying User-Agent), independent of the cyberspace.online API client. Used once at startup to power the update-available banner — see `docs/47-update-check.md`.
+
+---
+
+### `internal/player`
+
+Plays Jukebox tracks through a background `mpv`, controlled over its JSON
+IPC. `New()` finds mpv on PATH on the first `Play`; mpv runs with
+`--input-ipc-client=fd://3` on a close-on-exec socketpair, so there is no
+socket file and mpv quits when the TUI exits or is killed. One reader
+goroutine turns mpv events into `State`; `Changes()` is a size-1 channel
+that signals a new state.
+
+| Symbol | Purpose |
+|---|---|
+| `Play(tracks, start)` | Replace the queue with the allowed tracks and play `start` |
+| `Append(tracks)` | Add tracks to the queue (the App's own page fetches) |
+| `TogglePause`, `Next`, `Prev`, `Volume(delta)`, `Stop`, `Close` | Controls |
+| `State()` | Snapshot for the bar: track, position, duration, pause, volume, queue index and length, last error |
+| `Allowed(track)` | Only YouTube hosts and `latex.gg` |
+| `ErrNotFound`, `ErrUnsupported`, `ErrNotAllowed`, `YtdlMissing` | Errors and the yt-dlp-missing message |
+
+End-of-track events for an earlier track are ignored (matched on
+`playlist_entry_id`), a stream that plays nothing is retried once, and
+playback stops when yt-dlp is missing or after 3 failed tracks in a row.
+Not used over SSH. See `docs/63-jukebox.md`, "Playback", and
+`docs/plan-mpv-player.md`.
 
 ---
 
@@ -618,10 +648,14 @@ warning; posts without audio are left out. `jukeboxCover` picks the
 attachment's `cover`, else the YouTube thumbnail, else the built-in note;
 cover slots set `InlineImageSlot.Cover` (scale up to fill, note
 placeholder on failure). No covers on Sixel without a known cell size
-(`SharedConfigMsg.ImageSizeUncertain`). See `docs/63-jukebox.md`.
+(`SharedConfigMsg.ImageSizeUncertain`). `P` plays the selection and queues
+the rest; App takes the queue from `Tracks()`, `Genre()` and `NextCursor()`
+and filters its own later pages with `JukeboxTracks` (playback lives in
+`internal/ui/playback.go`). See `docs/63-jukebox.md`.
 
 Key types: `JukeboxModel`, `LoadJukeboxMsg`, `LoadMoreJukeboxMsg`, `OpenGenrePromptMsg`  
-Key methods: `SetFetching(genre)`, `SetPosts(genre, posts, cursor)`, `AppendPosts(genre, posts, cursor)`, `NeedsMore()`, `LoadMoreIfShort()`, `SelectedPostID()`, `GetFocusedURLs()`, `VisibleInlineImages()`
+Key methods: `SetFetching(genre)`, `SetPosts(genre, posts, cursor)`, `AppendPosts(genre, posts, cursor)`, `NeedsMore()`, `LoadMoreIfShort()`, `SelectedPostID()`, `Tracks()`, `Genre()`, `NextCursor()`, `GetFocusedURLs()`, `VisibleInlineImages()`  
+Key functions: `JukeboxTracks(posts, filterNSFW, mutedTopics)`
 
 #### `globe.go` / `globe_landmask.go`
 
@@ -812,6 +846,7 @@ Permissions: `0600` (owner read/write only)
 | `hardBreakKey` | string | `""` (= `"alt+enter"`) | Key that inserts a line break: a markdown hard line break in post/reply compose, a plain newline in the cIRC/C-Mail compose box. It is one Bubble Tea key string with a ctrl, alt or shift modifier (e.g. `"ctrl+l"`). Validated by `screens.ValidateHardBreakKey`; an invalid value falls back to `alt+enter`. Editable from the Settings screen ("line break key", captured by keypress) |
 | `hideGlobeTab` | bool | `false` | Removes the Globe tab from the tab bar/nav sidebar, arrow-key cycling, and the `g l` leader chord. Editable from the Settings screen ("show globe tab", inverted) |
 | `hideJukeboxTab` | bool | `false` | Same for the Jukebox tab and `g k`. Editable from the Settings screen ("show jukebox tab", inverted) |
+| `noAudioPlayback` | bool | `false` | Turns in-app playback through mpv off: `P` opens the track in the browser and the player keys are not bound. Editable from the Settings screen ("play music in app" in the "media" group, inverted) |
 
 ---
 
@@ -911,6 +946,18 @@ Other global keys:
 | `q` / `ctrl+c` | Quit |
 | `ctrl+q` | Same as `q`, but reaches the handler even while a compose input is focused (`ctrl+c` already worked as a hard escape hatch; `ctrl+q` matches the bare-key mnemonic) |
 
+Player keys, local mode with "play music in app" on, every tab except
+Login (see `docs/63-jukebox.md`, "Playback"):
+
+| Key | Action |
+|---|---|
+| `P` | Play the selected track: Jukebox (queues the rest), Feed, Post Detail. Guilds keeps `P` for promote |
+| `s` | Pause / resume |
+| `ctrl+y` | Same as `s`, but reaches the handler while a compose input is focused |
+| `S` | Stop and clear the queue |
+| `<` / `>` | Previous / next track |
+| `[` / `]` | Volume down / up by 5 |
+
 The `ctrl+`-prefixed rows above (`ctrl+q`, `ctrl+t`, `ctrl+←`/`ctrl+→`) exist specifically so CIRC/C-Mail's detail view — where the compose input holds focus for the screen's entire lifetime, not just a transient sub-mode — can still reach these global shortcuts; see `activeScreenHasFocusedInput()`'s exemption list in `app.go`.
 
 Timezone is set from the Settings screen's own field (`tab`/`shift+tab` to
@@ -953,6 +1000,7 @@ cycle), not a global shortcut.
 | `p` | View author's profile |
 | `c` | Start C-Mail conversation with post author |
 | `w` | Watch / unwatch the selected thread |
+| `P` | Play the selected post's track (that track only) |
 
 ### Post Detail
 
@@ -967,6 +1015,7 @@ cycle), not a global shortcut.
 | `c` | Start C-Mail conversation with focused author |
 | `w` | Watch / unwatch the thread (root post focused only; no-op on replies) |
 | `T` | Preview a theme detected in the post's body (root post focused only) — opens the theme editor prefilled from it; hint only shown when one is detected. See `docs/40-custom-themes.md`. |
+| `P` | Play the post's track (that track only; replies' tracks are not played) |
 | `esc` | Back to feed |
 
 ### Compose
@@ -1151,6 +1200,10 @@ Listed from `go.mod`. Only direct dependencies:
 | `github.com/srwiley/rasterx` | v0.0.0-20220730225603-2ab79fcdd4ef | SVG rasterization paired with oksvg above |
 | `golang.org/x/image` | v0.44.0 | WebP decoding and image scaling (`internal/ui/imgview`) |
 | `golang.org/x/term` | v0.44.0 | Raw terminal mode for the Sixel DA1 probe |
+
+Runtime programs, optional: `mpv` for in-app playback, and `yt-dlp` for its
+YouTube tracks. Neither is linked or needed to build; without mpv, tracks
+open in the browser.
 
 Several other direct dependencies (`goldmark` for markdown, `go-colorful`/`go-runewidth` for
 theming/rendering, etc.) predate this table's last update and aren't listed above — see

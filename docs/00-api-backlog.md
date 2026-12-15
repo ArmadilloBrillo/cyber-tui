@@ -363,7 +363,7 @@ Changes from v0.9.5, see `docs/api-diff-v0.9.5-to-v0.9.7.diff`. Plan in `docs/pl
 | Deletion grace period | Logging in within 30 days of a deletion request cancels it. | **N/A**: server-side; the login response doesn't say whether a deletion was cancelled |
 | `GET /v1/posts?audio=1` / `genre=<slug>` | Only entries with an audio attachment (the jukebox), optionally one genre. | **Done**: Jukebox tab (`g k`) with a typed genre filter (`f`). See `docs/63-jukebox.md` |
 | `hideAudioInFeed` setting | Not new in v0.9.7. Live check 2026-12-14: the server does not filter `GET /v1/posts` by it. | **Done**: read, saved back and toggled in Settings; the feed hides audio posts itself |
-| Jukebox playback | The TUI has no audio output; tracks open in the browser. | **Backlog**: local playback via `mpv`, see `docs/00-youtube-audio-player-idea.md` (not possible over SSH) |
+| Jukebox playback | Playing tracks inside the TUI. | **Done**: local playback through `mpv` (`P`), not over SSH. See `docs/63-jukebox.md`, "Playback" |
 | Jukebox genre picker | A picker needs the list of genres. | **Backlog**: blocked on an API endpoint that lists genres; the genre is typed for now |
 
 ### Replies
