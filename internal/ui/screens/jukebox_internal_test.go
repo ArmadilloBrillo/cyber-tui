@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/ragnar/cyber-tui/internal/model"
 	"github.com/ragnar/cyber-tui/internal/ui/imgview"
 )
@@ -56,21 +55,6 @@ func TestRenderJukeboxCard_FixedHeight(t *testing.T) {
 	sel, _ := renderJukeboxCard(short, true, 80, coverNone)
 	if lipgloss.Height(plain) != lipgloss.Height(sel) {
 		t.Error("text-only card height depends on selection")
-	}
-}
-
-// A long artist is cut so the genre stays visible.
-func TestJukeboxArtistLine(t *testing.T) {
-	cases := []struct{ artist, genre, want string }{
-		{"Ramones", "punk", "Ramones [punk]"},
-		{"Ramones", "", "Ramones"},
-		{"", "punk", "[punk]"},
-		{strings.Repeat("x", 40), "punk", strings.Repeat("x", 12) + "… [punk]"},
-	}
-	for _, tc := range cases {
-		if got := ansi.Strip(jukeboxArtistLine(tc.artist, tc.genre, 20)); got != tc.want {
-			t.Errorf("jukeboxArtistLine(%q, %q) = %q, want %q", tc.artist, tc.genre, got, tc.want)
-		}
 	}
 }
 

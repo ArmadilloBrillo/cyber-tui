@@ -307,7 +307,7 @@ func appendAttachments(body string, slots []postImageSlot, lineBase int, atts []
 	audio, rest, ok := splitFirstAudio(atts)
 	if ok {
 		textW, withCover := trackLayout(inner, mode)
-		block, cover := trackBlock(trackLines(audio, textW, false), withCover, mode, audio)
+		block, cover := trackBlock(trackLines(audio, textW), withCover, mode, audio)
 		blockLine := lineBase + 1
 		if len(slots) == 0 && strings.TrimSpace(body) == "" {
 			body = "\n" + block

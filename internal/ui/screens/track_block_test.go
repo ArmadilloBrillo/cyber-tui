@@ -81,8 +81,8 @@ func TestRenderPost_TrackBlockWithoutCover(t *testing.T) {
 		if len(slots) != 0 {
 			t.Errorf("%s: slots = %+v, want none", tc.name, slots)
 		}
-		if !strings.Contains(view, "Song One") || !strings.Contains(view, "Ramones [punk]") || strings.Contains(view, "[AUDIO]") {
-			t.Errorf("%s: want the track block, not an [AUDIO] line:\n%s", tc.name, view)
+		if !strings.Contains(view, "Song One") || !strings.Contains(view, "Ramones") || !strings.Contains(view, "[punk]") || strings.Contains(view, "Ramones [punk]") || strings.Contains(view, "[AUDIO]") {
+			t.Errorf("%s: want the track block (genre under the artist), not an [AUDIO] line:\n%s", tc.name, view)
 		}
 		if got := strings.Contains(view, "▄▄█  ▄▄█"); got != tc.wantNote {
 			t.Errorf("%s: text-art note shown = %v, want %v", tc.name, got, tc.wantNote)

@@ -439,7 +439,7 @@ const (
 func renderJukeboxCard(p model.Post, selected bool, width int, mode coverMode) (string, []postImageSlot) {
 	audio, _, _ := splitFirstAudio(p.Attachments)
 	textW, withCover := trackLayout(max(width-4, 1), mode)
-	rows := trackLines(audio, textW, true)
+	rows := trackLines(audio, textW)
 	if withCover {
 		rows = append(rows, "")
 	}
@@ -467,17 +467,10 @@ func trackLayout(inner int, mode coverMode) (textW int, withCover bool) {
 	return inner - jukeboxCoverCols - jukeboxCoverGap, true
 }
 
-// trackLines returns a track's title (up to two lines) and its
-// "Artist [genre]" line, when there is one. With genreLine (the Jukebox
-// card) the genre gets its own "[genre]" line under the artist instead.
-func trackLines(a model.Attachment, textW int, genreLine bool) []string {
+// trackLines returns a track's title (up to two lines), its artist and its
+// genre as "[genre]", each line present only when there is one.
+func trackLines(a model.Attachment, textW int) []string {
 	lines := jukeboxTitleLines(a.Title, textW)
-	if !genreLine {
-		if line := jukeboxArtistLine(a.Artist, a.Genre, textW); line != "" {
-			lines = append(lines, line)
-		}
-		return lines
-	}
 	if a.Artist != "" {
 		lines = append(lines, ansi.Truncate(a.Artist, textW, "…"))
 	}
@@ -546,22 +539,6 @@ func jukeboxTitleLines(title string, w int) []string {
 		lines[i] = theme.Highlight.Render(strings.TrimRight(l, " "))
 	}
 	return lines
-}
-
-// jukeboxArtistLine renders "<artist> [<genre>]", the genre dimmed. The
-// artist is cut first so the genre stays visible; genres are cut at 20.
-func jukeboxArtistLine(artist, genre string, w int) string {
-	var tag string
-	if genre != "" {
-		tag = theme.Subtle.Render("[" + ansi.Truncate(genre, 20, "…") + "]")
-	}
-	switch {
-	case artist == "":
-		return tag
-	case tag == "":
-		return ansi.Truncate(artist, w, "…")
-	}
-	return ansi.Truncate(artist, w-lipgloss.Width(tag)-1, "…") + " " + tag
 }
 
 // jukeboxMetaLine renders "@<author> (<n> ↩)", with an [nsfw] tag in
