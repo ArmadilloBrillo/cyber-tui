@@ -561,6 +561,10 @@ type App struct {
 	// showJukeboxTab works like showGlobeTab, for the Jukebox tab
 	// (config.Config.HideJukeboxTab).
 	showJukeboxTab bool
+	// audioPlayback is the "play music in app" setting
+	// (config.Config.NoAudioPlayback, inverted). Off makes P open the track
+	// in the browser and hides the player keys.
+	audioPlayback bool
 	// focused / focusReported track terminal focus via tea.FocusMsg /
 	// tea.BlurMsg (enabled with tea.WithReportFocus). A desktop notification
 	// is suppressed only when we positively know the terminal is focused —
@@ -717,6 +721,7 @@ func NewApp(client api.Client) App {
 		wanderLust:         false,
 		showGlobeTab:       true,
 		showJukeboxTab:     true,
+		audioPlayback:      true,
 		login:              screens.NewLoginModel(""),
 		feed:               screens.NewFeedModel(),
 		chatrooms:          screens.NewChatroomsModel("", client),
@@ -782,6 +787,7 @@ func (a App) WithSavedPreferences(s config.Config) App {
 	a.keywordAlerts = s.KeywordAlerts
 	a.showGlobeTab = !s.HideGlobeTab
 	a.showJukeboxTab = !s.HideJukeboxTab
+	a.audioPlayback = !s.NoAudioPlayback
 	a.maxThreadDepth = s.GetMaxThreadDepth()
 	a.hardBreakKey = s.GetHardBreakKey()
 	a.revealContentWarnings = s.RevealContentWarnings
@@ -1148,7 +1154,7 @@ func (a App) updateAll(msg tea.Msg) App {
 // Call this whenever loc, relaxed, or dimensions change outside of a
 // WindowSizeMsg (e.g. after login, timezone change, or density toggle).
 func (a *App) broadcastConfig() {
-	msg := screens.SharedConfigMsg{Width: a.layout.ContentWidth(a.width), Height: a.height, Loc: a.loc, Relaxed: a.relaxed, Settings: a.settings, WanderLust: a.wanderLust, FeedManualRefreshOnly: a.feedManualRefreshOnly, TypingIndicatorsEnabled: a.typingIndicatorsEnabled, DesktopNotifications: a.desktopNotifications, KeywordAlerts: a.keywordAlerts, ShowGlobeTab: a.showGlobeTab, ShowJukeboxTab: a.showJukeboxTab, MaxThreadDepth: a.maxThreadDepth, Timezone: a.timezone, ImageViewer: a.imageViewer, GraphicsProtocol: a.graphicsProtocolName, InlineImages: a.inlineImages, InlineImagesEnabled: a.canInlineImages(), ImageSizeUncertain: a.imageSizeUncertain(), Dithering: a.dithering, OwnGuildSlug: a.currentUser.GuildSlug, OwnApprenticeSlugs: a.ownApprenticeSlugs, HardBreakKey: a.hardBreakKey, RevealContentWarnings: a.revealContentWarnings, DebugLog: a.debugLog, ConfirmExit: a.confirmExit}
+	msg := screens.SharedConfigMsg{Width: a.layout.ContentWidth(a.width), Height: a.height, Loc: a.loc, Relaxed: a.relaxed, Settings: a.settings, WanderLust: a.wanderLust, FeedManualRefreshOnly: a.feedManualRefreshOnly, TypingIndicatorsEnabled: a.typingIndicatorsEnabled, DesktopNotifications: a.desktopNotifications, KeywordAlerts: a.keywordAlerts, ShowGlobeTab: a.showGlobeTab, ShowJukeboxTab: a.showJukeboxTab, AudioPlayback: a.audioPlayback, MaxThreadDepth: a.maxThreadDepth, Timezone: a.timezone, ImageViewer: a.imageViewer, GraphicsProtocol: a.graphicsProtocolName, InlineImages: a.inlineImages, InlineImagesEnabled: a.canInlineImages(), ImageSizeUncertain: a.imageSizeUncertain(), Dithering: a.dithering, OwnGuildSlug: a.currentUser.GuildSlug, OwnApprenticeSlugs: a.ownApprenticeSlugs, HardBreakKey: a.hardBreakKey, RevealContentWarnings: a.revealContentWarnings, DebugLog: a.debugLog, ConfirmExit: a.confirmExit}
 	*a = a.updateAll(msg)
 }
 
@@ -1430,7 +1436,7 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 			return a.playSelectedTrack()
 		}
 	case "s", "ctrl+y", "S", ">", "<", "]", "[":
-		if a.player != nil && a.active != screenLogin {
+		if a.playerOn() && a.active != screenLogin {
 			switch m.String() {
 			case "s", "ctrl+y":
 				a.player.TogglePause()
@@ -2177,6 +2183,10 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 		a.keywordAlerts = p.KeywordAlerts
 		a.showGlobeTab = p.ShowGlobeTab
 		a.showJukeboxTab = p.ShowJukeboxTab
+		if !p.AudioPlayback && a.player != nil {
+			a.player.Stop()
+		}
+		a.audioPlayback = p.AudioPlayback
 		a.maxThreadDepth = p.MaxThreadDepth
 		a.timezone = p.Timezone
 		a.imageViewer = p.ImageViewer
@@ -2235,6 +2245,7 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 				cfg.KeywordAlerts = p.KeywordAlerts
 				cfg.HideGlobeTab = !p.ShowGlobeTab
 				cfg.HideJukeboxTab = !p.ShowJukeboxTab
+				cfg.NoAudioPlayback = !p.AudioPlayback
 				cfg.MaxThreadDepth = p.MaxThreadDepth
 				cfg.Timezone = p.Timezone
 				cfg.ImageViewer = p.ImageViewer

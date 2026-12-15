@@ -94,6 +94,10 @@ func toTracks(atts []model.Attachment) []player.Track {
 	return tracks
 }
 
+// playerOn reports whether in-app playback is available: a local session
+// with the "play music in app" setting on.
+func (a App) playerOn() bool { return a.player != nil && a.audioPlayback }
+
 // playSelectedTrack plays the Jukebox selection and queues the rest of the
 // list; further pages of the same genre follow (fetchQueuePageCmd). Without
 // mpv the track opens in the browser instead.
@@ -109,6 +113,9 @@ func (a *App) playSelectedTrack() (*App, tea.Cmd, bool) {
 	atts, start := a.jukebox.Tracks()
 	if start < 0 {
 		return a, nil, true
+	}
+	if !a.audioPlayback {
+		return a, openExternalURL(atts[start].Src), true
 	}
 	tracks := toTracks(atts)
 	var cmd tea.Cmd

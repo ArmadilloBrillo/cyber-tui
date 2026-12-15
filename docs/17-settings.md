@@ -154,7 +154,7 @@ Changes are accumulated in memory until `ctrl+s` is pressed. This respects the A
 
 **display:** time format (datetime / relative / unix / swatch), timezone, thread depth, color nicknames, show globe tab, show jukebox tab
 
-**images:** image viewer, then (terminal viewer only) graphics protocol, inline images, dithering, and (dithering on only) sharpness and color
+**media:** image viewer, then (terminal viewer only) graphics protocol, inline images, dithering, and (dithering on only) sharpness and color; play music in app. Called "images" before the music setting was added.
 
 **chat & compose:** line break key, typing indicators
 
@@ -181,6 +181,14 @@ tab, not this screen; included in `PATCH /v1/settings`. See `docs/54-muted-topic
 - Show jukebox tab (bool): toggles `config.Config.HideJukeboxTab` (inverted:
   `App.showJukeboxTab`), with the same `tabHidden` filtering as Globe. See
   `docs/63-jukebox.md`.
+
+**Play music in app (media group; local-only):**
+- Play music in app (bool, on by default): toggles
+  `config.Config.NoAudioPlayback` (inverted: `App.audioPlayback`). When off,
+  `P` on the Jukebox opens the track in the browser, the player keys are
+  not bound, and the player section of the help and the `P` hint are
+  hidden. Turning it off while a track plays stops it. Has no effect over
+  SSH, where playback is always off. See `docs/plan-mpv-player.md`.
 
 **Hide audio in feed (feed & posts group; API `hideAudioInFeed`):**
 - Removed in `6a67f21` as web-only, added back for API v0.9.7 once the TUI

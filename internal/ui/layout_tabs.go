@@ -451,6 +451,9 @@ func (l TabsLayout) screenHints(a *App) []hint {
 		}
 		return []hint{{"↑↓", "navigate"}, {"enter", "browse"}, {"m", "mute"}, {"f", "filter"}, {"esc", "back"}, more}
 	case screenJukebox:
+		if !a.playerOn() {
+			return []hint{{"↑↓", "navigate"}, {"enter", "open"}, {"o", "open track"}, {"f", "genre"}, more}
+		}
 		return []hint{{"↑↓", "navigate"}, {"enter", "open"}, {"P", "play"}, {"o", "open track"}, {"f", "genre"}, more}
 	case screenSearch:
 		if a.search.InputFocused() {
@@ -605,7 +608,7 @@ func (l TabsLayout) helpLines(a App) []string {
 		row("ctrl+j", "attach song (circ, supporter)"),
 		row("q", "quit"),
 	)
-	if a.player != nil {
+	if a.playerOn() {
 		globalRows = append(globalRows,
 			sectionStyle.Render("player"),
 			row("P", "play track, queue the rest (jukebox)"),

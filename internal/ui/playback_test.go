@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,8 +11,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/ragnar/cyber-tui/internal/api"
+	"github.com/ragnar/cyber-tui/internal/config"
 	"github.com/ragnar/cyber-tui/internal/model"
 	"github.com/ragnar/cyber-tui/internal/player"
+	"github.com/ragnar/cyber-tui/internal/ui/screens"
 	"github.com/ragnar/cyber-tui/internal/ui/theme"
 )
 
@@ -468,5 +471,85 @@ func TestPlayerChanged_YtdlMissingShown(t *testing.T) {
 	a2, _ := a.handlePlayerChanged()
 	if a2.notifyText != player.YtdlMissing {
 		t.Errorf("notify %q, want %q", a2.notifyText, player.YtdlMissing)
+	}
+}
+
+func TestPlaybackOff_PKeyOpensBrowserInstead(t *testing.T) {
+	a, f := jukeboxApp()
+	a.audioPlayback = false
+	_, cmd := press(&a, keyMsg("P"))
+	if len(f.calls) != 0 {
+		t.Errorf("player used with playback off: %v", f.calls)
+	}
+	if cmd == nil {
+		t.Error("no browser command")
+	}
+}
+
+func TestPlaybackOff_PlayerKeysFallThrough(t *testing.T) {
+	a, f := appWithPlayer()
+	a.audioPlayback = false
+	for _, k := range []string{"s", "S", ">", "<", "]", "["} {
+		if _, _, handled := a.handleKeys(keyMsg(k)); handled {
+			t.Errorf("%q consumed with playback off", k)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("player used: %v", f.calls)
+	}
+}
+
+func TestPlaybackOff_HintAndHelpHidden(t *testing.T) {
+	a, _ := appWithPlayer()
+	a.active, a.width = screenJukebox, 120
+	has := func(a App) (hint, help bool) {
+		for _, h := range (TabsLayout{}).screenHints(&a) {
+			hint = hint || h.key == "P"
+		}
+		help = strings.Contains(ansi.Strip(strings.Join((TabsLayout{}).helpLines(a), "\n")), "player")
+		return
+	}
+	if hint, help := has(a); !hint || !help {
+		t.Errorf("playback on: hint %v help %v, want both", hint, help)
+	}
+	a.audioPlayback = false
+	if hint, help := has(a); hint || help {
+		t.Errorf("playback off: hint %v help %v, want neither", hint, help)
+	}
+}
+
+func TestPlaybackSetting_SaveOffStopsAndPersists(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if err := config.Save(config.Config{}); err != nil {
+		t.Fatalf("config.Save: %v", err)
+	}
+	a, f := appWithPlayer()
+	a.settingsLoaded = true
+	m, cmd := a.Update(screens.SaveSettingsMsg{Settings: a.settings, Prefs: screens.LocalPrefs{AudioPlayback: false, ShowGlobeTab: true, ShowJukeboxTab: true}})
+	m, cmd = m.(App).Update(cmd())
+	cmdYields[struct{}](cmd)
+	if m.(App).audioPlayback {
+		t.Error("audioPlayback still on")
+	}
+	if !slices.Contains(f.calls, "stop") {
+		t.Errorf("calls %v, want a stop", f.calls)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if !cfg.NoAudioPlayback {
+		t.Error("config NoAudioPlayback not saved")
+	}
+}
+
+func TestPlaybackSetting_FromConfig(t *testing.T) {
+	if !newTestApp().audioPlayback {
+		t.Error("playback off by default")
+	}
+	if newTestApp().WithSavedPreferences(config.Config{NoAudioPlayback: true}).audioPlayback {
+		t.Error("NoAudioPlayback in config left playback on")
 	}
 }
