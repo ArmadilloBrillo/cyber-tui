@@ -332,6 +332,26 @@ func (m JukeboxModel) SelectedPostID() string {
 	return visible[m.index].ID
 }
 
+// Tracks returns every audio attachment of the visible posts, in list order,
+// and the index of the selected post's first one (-1 when nothing is
+// selected). The player takes it as its queue.
+func (m JukeboxModel) Tracks() ([]model.Attachment, int) {
+	var tracks []model.Attachment
+	start := -1
+	for i, p := range m.visiblePosts() {
+		for _, a := range p.Attachments {
+			if a.Type != "audio" {
+				continue
+			}
+			if i == m.index && start < 0 {
+				start = len(tracks)
+			}
+			tracks = append(tracks, a)
+		}
+	}
+	return tracks, start
+}
+
 // GetFocusedURLs implements URLProvider: the highlighted post's links,
 // including the track's own URL.
 func (m JukeboxModel) GetFocusedURLs() []string {

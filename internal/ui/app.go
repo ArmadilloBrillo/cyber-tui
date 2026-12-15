@@ -22,6 +22,7 @@ import (
 	"github.com/ragnar/cyber-tui/internal/api"
 	"github.com/ragnar/cyber-tui/internal/config"
 	"github.com/ragnar/cyber-tui/internal/model"
+	"github.com/ragnar/cyber-tui/internal/player"
 	"github.com/ragnar/cyber-tui/internal/sanitize"
 	"github.com/ragnar/cyber-tui/internal/ui/imgview"
 	"github.com/ragnar/cyber-tui/internal/ui/markdown"
@@ -635,6 +636,14 @@ type App struct {
 	// or written to the host operator's config file.
 	ephemeral bool
 
+	// player plays Jukebox tracks through mpv; nil in SSH sessions, where
+	// audio would play on the host. playerState is its last snapshot, for
+	// the now-playing bar; playerErrSeq the last track error shown.
+	player        musicPlayer
+	playerState   player.State
+	playerErrSeq  int
+	playerWaiting bool // a waitPlayerCmd is outstanding
+
 	// bookmarkedPostIDs and bookmarkedReplyIDs track which posts/replies the current
 	// user has bookmarked, populated from the bookmarks list and kept in sync on
 	// create/delete. Used to show [★] indicators in feed, postdetail, and topics.
@@ -806,6 +815,12 @@ func (a App) WithGraphicsProtocol(proto imgview.GraphicsProtocol) App {
 // from the host operator's config file.
 func (a App) WithEphemeralSession() App {
 	a.ephemeral = true
+	return a
+}
+
+// WithPlayer sets the music player. Local mode only.
+func (a App) WithPlayer(p musicPlayer) App {
+	a.player = p
 	return a
 }
 
@@ -1019,6 +1034,9 @@ func (a *App) updateInner(msg tea.Msg) (*App, tea.Cmd) {
 	}
 	if a2, cmd, ok := a.handleAuth(msg); ok {
 		return a2, cmd
+	}
+	if _, ok := msg.(playerChangedMsg); ok {
+		return a.handlePlayerChanged()
 	}
 	if a2, cmd, ok := a.handleFeed(msg); ok {
 		return a2, cmd
@@ -1253,7 +1271,7 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 				(a.active == screenCMail && a.cmail.ComposeEmpty()))
 		switch {
 		case m.String() == "ctrl+o", m.String() == "ctrl+q", m.String() == "ctrl+t",
-			m.String() == "ctrl+]", m.String() == "ctrl+g", m.String() == "ctrl+j", m.String() == "ctrl+e", m.String() == "ctrl+left", m.String() == "ctrl+right", bareArrowEscapesEmptyCompose:
+			m.String() == "ctrl+]", m.String() == "ctrl+g", m.String() == "ctrl+j", m.String() == "ctrl+e", m.String() == "ctrl+left", m.String() == "ctrl+right", m.String() == "ctrl+y", bareArrowEscapesEmptyCompose:
 			// fall through to the global switch below
 		default:
 			return a, nil, false // fall through to delegateUpdate
@@ -1394,6 +1412,28 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 			a.chatrooms = a.chatrooms.SetFocused(false)
 			a.active = screenSearch
 			a.search = a.search.FocusQuery()
+			return a, nil, true
+		}
+	case "P":
+		if a.active == screenJukebox {
+			return a.playSelectedTrack()
+		}
+	case "s", "ctrl+y", "S", ">", "<", "]", "[":
+		if a.player != nil && a.active != screenLogin {
+			switch m.String() {
+			case "s", "ctrl+y":
+				a.player.TogglePause()
+			case "S":
+				a.player.Stop()
+			case ">":
+				a.player.Next()
+			case "<":
+				a.player.Prev()
+			case "]":
+				a.player.Volume(5)
+			case "[":
+				a.player.Volume(-5)
+			}
 			return a, nil, true
 		}
 	case "ctrl+c":
@@ -3130,6 +3170,9 @@ func (a *App) handleUnauthorized(msg tea.Msg) (*App, tea.Cmd, bool) {
 	// this no longer matches, they drop themselves on their next fire
 	// instead of rescheduling — see sessionGen's doc comment.
 	a.sessionGen++
+	if a.player != nil {
+		a.player.Stop()
+	}
 
 	a.active = screenLogin
 	a.login = screens.NewLoginModel(a.currentUser.Email)

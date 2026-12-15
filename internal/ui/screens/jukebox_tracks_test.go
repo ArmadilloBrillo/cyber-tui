@@ -1,0 +1,35 @@
+package screens_test
+
+import (
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/ragnar/cyber-tui/internal/model"
+)
+
+func TestJukeboxTracks_FlattensAndStartsAtSelection(t *testing.T) {
+	m := readyJukebox()
+	noAudio := model.Post{ID: "n", Attachments: []model.Attachment{{Type: "image", Src: "https://x/y.png"}}}
+	two := trackPost("b")
+	two.Attachments = append(two.Attachments, model.Attachment{Type: "audio", Origin: "latex", Src: "https://latex.gg/share/x.mp3", Title: "B2"})
+	m = m.SetPosts("", []model.Post{trackPost("a"), noAudio, two, trackPost("c")}, "")
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+
+	tracks, start := m.Tracks()
+	if len(tracks) != 4 {
+		t.Fatalf("got %d tracks, want 4 (post without audio dropped, both of b's kept)", len(tracks))
+	}
+	if start != 1 || tracks[start].Title != "Song b" {
+		t.Errorf("start = %d (%q), want 1 (Song b)", start, tracks[start].Title)
+	}
+	if tracks[2].Title != "B2" || tracks[3].Title != "Song c" {
+		t.Errorf("order = %q, %q; want B2, Song c", tracks[2].Title, tracks[3].Title)
+	}
+}
+
+func TestJukeboxTracks_Empty(t *testing.T) {
+	if tracks, start := readyJukebox().Tracks(); len(tracks) != 0 || start != -1 {
+		t.Errorf("got %d tracks, start %d; want 0, -1", len(tracks), start)
+	}
+}
