@@ -185,6 +185,10 @@ func TestPlayerChanged_ErrorToastOnce(t *testing.T) {
 }
 
 func TestUnauthorized_StopsPlayback(t *testing.T) {
+	// handleUnauthorized clears the saved refresh token through saveConfig.
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
 	a, f := appWithPlayer()
 	a.handleUnauthorized(errMsg{err: api.ErrUnauthorized})
 	if len(f.calls) != 1 || f.calls[0] != "stop" {
