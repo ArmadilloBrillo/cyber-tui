@@ -234,3 +234,33 @@ func TestJukebox_UncertainImageSize_TextNote(t *testing.T) {
 		t.Errorf("want the text note beside the track:\n%s", view)
 	}
 }
+
+func TestJukebox_UndocumentedPagerKeys_DoNotScroll(t *testing.T) {
+	newJukebox := func() screens.JukeboxModel {
+		posts := make([]model.Post, 30)
+		for i := range posts {
+			posts[i] = audioPost(strconv.Itoa(i))
+		}
+		return readyJukebox().SetPosts("", posts, "")
+	}
+
+	keys := map[string]tea.KeyMsg{
+		"space":  {Type: tea.KeySpace},
+		"ctrl+d": {Type: tea.KeyCtrlD},
+	}
+	for name, k := range keys {
+		m := newJukebox()
+		before := m.View()
+		m, _ = m.Update(k)
+		if m.View() != before {
+			t.Errorf("%s scrolled the jukebox", name)
+		}
+	}
+
+	m := newJukebox()
+	before := m.View()
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	if m.View() == before {
+		t.Fatal("pgdown did not change the view; test setup cannot detect scrolling")
+	}
+}
