@@ -293,9 +293,9 @@ with the bar ticking.
 
 ## Out of scope
 
-- Windows: needs an inherited pipe handle (`--input-ipc-client=handle://N`)
-  or a named pipe, and a Job Object. Until then the player is off on
-  Windows, the same as mpv missing.
+- Windows: added later (`start_windows.go`) with an inherited pipe handle
+  (`--input-ipc-client=handle://N`) and no Job Object, relying on mpv
+  quitting when the pipe closes. Not tried on Windows.
 - Seek, mute, a history/up-next panel, Radio, shuffle, repeat.
 - Play from feed, post detail, cIRC and C-Mail track blocks.
 - Restoring the queue after a restart; a saved volume.

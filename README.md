@@ -97,7 +97,7 @@ Prefer not to pipe to a shell? Download [`install.sh`](install.sh), read it, the
 ## Requirements
 
 - [Go](https://go.dev) 1.25+ — only needed to build from source; the [install script](#install) fetches a prebuilt binary on Linux, macOS, and Windows
-- Optional, for music playback on Linux and macOS: [mpv](https://mpv.io), and [yt-dlp](https://github.com/yt-dlp/yt-dlp) for YouTube tracks. A distribution package of yt-dlp can be too old for YouTube (tracks then fail); the GitHub release, updated with `yt-dlp -U`, avoids that
+- Optional, for music playback on Linux, macOS and Windows (Windows not yet tried): [mpv](https://mpv.io), and [yt-dlp](https://github.com/yt-dlp/yt-dlp) for YouTube tracks. A distribution package of yt-dlp can be too old for YouTube (tracks then fail); the GitHub release, updated with `yt-dlp -U`, avoids that
 
 ---
 

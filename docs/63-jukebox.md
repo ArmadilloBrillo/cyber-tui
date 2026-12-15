@@ -172,7 +172,8 @@ post detail and replies. Plan: `docs/plan-feed-track-covers.md`.
 
 ## Playback
 
-Local mode only, on Linux and macOS (macOS not tried on hardware). Needs
+Local mode only, on Linux, macOS and Windows (macOS and Windows not tried
+on hardware). Needs
 `mpv` on PATH, and `yt-dlp` for YouTube tracks; latex.gg MP3s play without
 it. Plan, spike results and design notes: `docs/plan-mpv-player.md`.
 
@@ -236,7 +237,7 @@ theme's highlight colour:
 
 | Case | What happens |
 |---|---|
-| mpv not on PATH, or Windows | Toast, the track opens in the browser |
+| mpv not on PATH | Toast, the track opens in the browser |
 | SSH session | Toast "Playback is disabled in SSH sessions" |
 | Track host not allowed | Toast "this track can't be played here" |
 | Stream opened but nothing played | Loaded once more without a toast; a second failure counts as a failed track |
@@ -258,8 +259,12 @@ hints are hidden. Turning it off while a track plays stops it. See
 
 ### Process
 
-mpv runs with `--input-ipc-client=fd://3` on a close-on-exec socketpair:
-no socket file, and mpv quits when the TUI exits or is killed. It starts on
+On Linux and macOS mpv runs with `--input-ipc-client=fd://3` on a
+close-on-exec socketpair: no socket file. On Windows it gets
+`--input-ipc-client=handle://N`, the client end of a named pipe that only
+the current user can open and that is connected before mpv starts; mpv.exe
+is started rather than the mpv.com console wrapper, without a window. Either
+way mpv quits when the TUI exits or is killed. It starts on
 the first `P` and stays idle between tracks. Code: `internal/player`
 (process, IPC, queue), `internal/ui/playback.go` (keys, queue pages, bar),
 `internal/ui/musicplayer.go` (the interface App uses, faked in tests).
@@ -283,7 +288,6 @@ the first `P` and stays idle between tracks. Code: `internal/player`
 
 ## Not done
 
-- Playback on Windows (needs an inherited pipe handle and a Job Object).
 - Seek, mute, a history or up-next panel, radio, shuffle, repeat.
 - `P` in Guilds, Topics, Search and Bookmarks.
 - A genre picker: the API has no endpoint that lists genres, so the genre is
