@@ -57,6 +57,9 @@ func TestRenderPost_TrackBlockCoverRow(t *testing.T) {
 		if cover.Line+jukeboxCoverRows >= len(lines) {
 			t.Errorf("%s: the cover band runs past the card", tc.name)
 		}
+		if strings.Trim(lines[cover.Line-1], "│ ") != "" || strings.Trim(lines[cover.Line-2], "│ ") == "" {
+			t.Errorf("%s: want exactly one blank row above the block:\n%s", tc.name, strings.Join(lines, "\n"))
+		}
 	}
 }
 

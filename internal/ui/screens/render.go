@@ -299,20 +299,20 @@ func editedSuffix(editedAt time.Time) string {
 
 // appendAttachments appends a post's or reply's attachments to body, which
 // starts at card row lineBase: the first audio attachment as a track block
-// after a blank row (or in place of an empty body), its cover slot on the
-// block's first row, then the other attachments' lines. body must already
+// after exactly one blank row (an empty body is that row), its cover slot on
+// the block's first row, then the other attachments' lines. body must already
 // be in its final shape (trimmed or not), since the block's row is counted
 // from its height.
 func appendAttachments(body string, slots []postImageSlot, lineBase int, atts []model.Attachment, inner int, mode coverMode) (string, []postImageSlot) {
 	audio, rest, ok := splitFirstAudio(atts)
 	if ok {
 		textW, withCover := trackLayout(inner, mode)
-		block, cover := trackBlock(trackLines(audio, textW), withCover, mode, audio)
-		blockLine := lineBase
+		block, cover := trackBlock(trackLines(audio, textW, false), withCover, mode, audio)
+		blockLine := lineBase + 1
 		if len(slots) == 0 && strings.TrimSpace(body) == "" {
-			body = block
+			body = "\n" + block
 		} else {
-			blockLine += lipgloss.Height(body) + 1
+			blockLine += lipgloss.Height(body)
 			body += "\n\n" + block
 		}
 		for i := range cover {

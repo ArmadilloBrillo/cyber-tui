@@ -136,7 +136,7 @@ func TestJukebox_CardShowsTrackNotPost(t *testing.T) {
 		}
 		m = m.SetPosts("", []model.Post{trackPost("a1")}, "")
 		view := ansi.Strip(m.View())
-		for _, want := range []string{"Song a1", "Ramones [punk]", "@hal (3 ↩)"} {
+		for _, want := range []string{"Song a1", "Ramones", "[punk]", "@hal (3 ↩)"} {
 			if !strings.Contains(view, want) {
 				t.Errorf("images=%v: view lacks %q:\n%s", on, want, view)
 			}
@@ -163,15 +163,12 @@ func TestJukebox_CoverSlot(t *testing.T) {
 }
 
 func TestJukebox_NoCoverSlot(t *testing.T) {
-	cw := trackPost("a1")
-	cw.ContentWarning = "loud"
 	cases := []struct {
 		name  string
 		m     screens.JukeboxModel
 		posts []model.Post
 	}{
 		{"images off", readyJukebox(), []model.Post{trackPost("a1")}},
-		{"content warning not revealed", imagesOn(readyJukebox()), []model.Post{cw}},
 	}
 	narrow := screens.NewJukeboxModel()
 	narrow, _ = narrow.Update(tea.WindowSizeMsg{Width: 50, Height: 24})
@@ -185,10 +182,6 @@ func TestJukebox_NoCoverSlot(t *testing.T) {
 		if slots := m.VisibleInlineImages(); len(slots) != 0 {
 			t.Errorf("%s: slots = %#v, want none", tc.name, slots)
 		}
-	}
-	m := imagesOn(readyJukebox()).SetPosts("", []model.Post{cw}, "")
-	if view := ansi.Strip(m.View()); strings.Contains(view, "Song a1") || !strings.Contains(view, "CW: loud") {
-		t.Errorf("a content-warned track must stay hidden behind its label:\n%s", view)
 	}
 }
 
@@ -205,13 +198,26 @@ func TestJukebox_LongTitleWrapsToTwoLines(t *testing.T) {
 	}
 }
 
-// The API filters on audio, but a post without an audio attachment must
-// still render rather than crash.
-func TestJukebox_PostWithoutAudio(t *testing.T) {
-	m := readyJukebox().SetPosts("", []model.Post{{ID: "x", Content: "no track here\nsecond line"}}, "")
+// The Jukebox shows only tracks; a content warning is left to post detail.
+func TestJukebox_ContentWarningNotShown(t *testing.T) {
+	cw := trackPost("a1")
+	cw.ContentWarning = "loud"
+	m := imagesOn(readyJukebox()).SetPosts("", []model.Post{cw}, "")
 	view := ansi.Strip(m.View())
-	if !strings.Contains(view, "no track here") || strings.Contains(view, "second line") {
-		t.Errorf("want a one-line card with the first content line:\n%s", view)
+	if !strings.Contains(view, "Song a1") || strings.Contains(view, "CW:") || strings.Contains(view, "loud") {
+		t.Errorf("want the track without its content warning:\n%s", view)
+	}
+	if slots := m.VisibleInlineImages(); len(slots) != 1 {
+		t.Errorf("slots = %#v, want the cover", slots)
+	}
+}
+
+// The API filters on audio; a post without an audio attachment is left out.
+func TestJukebox_PostWithoutAudioNotListed(t *testing.T) {
+	m := readyJukebox().SetPosts("", []model.Post{{ID: "x", Content: "no track here"}, trackPost("a1")}, "")
+	view := ansi.Strip(m.View())
+	if strings.Contains(view, "no track here") || !strings.Contains(view, "Song a1") {
+		t.Errorf("want only the track:\n%s", view)
 	}
 }
 

@@ -49,7 +49,6 @@ type JukeboxModel struct {
 	mutedTopics         map[string]struct{}
 	inlineImagesEnabled bool
 	imageSizeUncertain  bool
-	revealCW            bool
 }
 
 func NewJukeboxModel() JukeboxModel { return JukeboxModel{} }
@@ -111,13 +110,13 @@ func (m JukeboxModel) SetError(err error) JukeboxModel {
 	return m
 }
 
+// visiblePosts applies the NSFW and muted-topic filters and drops posts
+// without an audio attachment: the API filters on audio, and the Jukebox
+// shows only tracks.
 func (m JukeboxModel) visiblePosts() []model.Post {
-	if !m.filterNSFW && len(m.mutedTopics) == 0 {
-		return m.posts
-	}
 	out := m.posts[:0:0]
 	for _, p := range m.posts {
-		if (m.filterNSFW && p.IsNSFW) || topicMuted(p.Topics, m.mutedTopics) {
+		if !hasAudio(p.Attachments) || (m.filterNSFW && p.IsNSFW) || topicMuted(p.Topics, m.mutedTopics) {
 			continue
 		}
 		out = append(out, p)
@@ -165,7 +164,6 @@ func (m JukeboxModel) Update(msg tea.Msg) (JukeboxModel, tea.Cmd) {
 		}
 		m.inlineImagesEnabled = msg.InlineImagesEnabled
 		m.imageSizeUncertain = msg.ImageSizeUncertain
-		m.revealCW = msg.RevealContentWarnings
 		if m.ready {
 			m = m.refreshContent()
 		}
@@ -286,7 +284,7 @@ func (m JukeboxModel) buildContent() (string, []int, [][]postImageSlot) {
 	var out strings.Builder
 	for i, p := range visible {
 		offsets[i] = currentLine
-		rendered, imgSlots := renderJukeboxCard(p, i == m.index, m.width, coverModeFor(m.inlineImagesEnabled, m.imageSizeUncertain), m.revealCW)
+		rendered, imgSlots := renderJukeboxCard(p, i == m.index, m.width, coverModeFor(m.inlineImagesEnabled, m.imageSizeUncertain))
 		postImages[i] = imgSlots
 		out.WriteString(rendered + sep)
 		currentLine += lipgloss.Height(rendered) + lineInc - 1
@@ -308,7 +306,7 @@ func (m JukeboxModel) ensureSelectedVisible() JukeboxModel {
 	if !m.ready || m.index >= len(visible) || m.index >= len(m.itemOffsets) {
 		return m
 	}
-	rendered, _ := renderJukeboxCard(visible[m.index], false, m.width, coverModeFor(m.inlineImagesEnabled, m.imageSizeUncertain), m.revealCW)
+	rendered, _ := renderJukeboxCard(visible[m.index], false, m.width, coverModeFor(m.inlineImagesEnabled, m.imageSizeUncertain))
 	itemStart := m.itemOffsets[m.index]
 	itemHeight := lipgloss.Height(rendered)
 	itemEnd := itemStart + itemHeight - 1
@@ -433,39 +431,22 @@ const (
 )
 
 // renderJukeboxCard renders a post as a track card like the website's
-// Jukebox: cover, title, artist and a meta line, but no post content. With
-// a cover column the card is a fixed jukeboxCoverRows tall, the band
-// VisibleInlineImages requires.
-func renderJukeboxCard(p model.Post, selected bool, width int, mode coverMode, revealCW bool) (string, []postImageSlot) {
-	inner := max(width-4, 1)
-	var rows []string
-	var slots []postImageSlot
-	audio, _, ok := splitFirstAudio(p.Attachments)
-	switch {
-	case cwGated(p, revealCW):
-		rows = []string{cwLabel(p.ContentWarning), cwHiddenBar("enter to open", inner)}
-	case !ok:
-		label := p.Title
-		if label == "" {
-			label, _, _ = strings.Cut(strings.TrimSpace(p.Content), "\n")
-		}
-		rows = []string{ansi.Truncate(label, inner, "…")}
-	default:
-		textW, withCover := trackLayout(inner, mode)
-		if p.ContentWarning != "" {
-			rows = append(rows, cwLabel(ansi.Truncate(p.ContentWarning, textW-4, "…")))
-		}
-		rows = append(rows, trackLines(audio, textW)...)
-		if withCover {
-			rows = append(rows, "")
-		}
-		rows = append(rows, jukeboxMetaLine(p, textW))
-		var block string
-		block, slots = trackBlock(rows, withCover, mode, audio)
-		for i := range slots {
-			slots[i].Line++ // the card's top border
-		}
-		rows = []string{block}
+// Jukebox: cover, title, artist, genre and a meta line, but no post content.
+// A content warning is not shown: it covers the post, which post detail
+// handles when the track is opened. With a cover column the card is a fixed
+// jukeboxCoverRows tall, the band VisibleInlineImages requires. p must have
+// an audio attachment (visiblePosts drops the others).
+func renderJukeboxCard(p model.Post, selected bool, width int, mode coverMode) (string, []postImageSlot) {
+	audio, _, _ := splitFirstAudio(p.Attachments)
+	textW, withCover := trackLayout(max(width-4, 1), mode)
+	rows := trackLines(audio, textW, true)
+	if withCover {
+		rows = append(rows, "")
+	}
+	rows = append(rows, jukeboxMetaLine(p, textW))
+	block, slots := trackBlock(rows, withCover, mode, audio)
+	for i := range slots {
+		slots[i].Line++ // the card's top border
 	}
 	style := theme.Border
 	if selected {
@@ -474,7 +455,7 @@ func renderJukeboxCard(p model.Post, selected bool, width int, mode coverMode, r
 	if width-4 > 0 {
 		style = style.Width(width - 2)
 	}
-	return style.Render(strings.Join(rows, "\n")), slots
+	return style.Render(block), slots
 }
 
 // trackLayout returns the width of a track block's text column inside inner
@@ -487,11 +468,21 @@ func trackLayout(inner int, mode coverMode) (textW int, withCover bool) {
 }
 
 // trackLines returns a track's title (up to two lines) and its
-// "Artist [genre]" line, when there is one.
-func trackLines(a model.Attachment, textW int) []string {
+// "Artist [genre]" line, when there is one. With genreLine (the Jukebox
+// card) the genre gets its own "[genre]" line under the artist instead.
+func trackLines(a model.Attachment, textW int, genreLine bool) []string {
 	lines := jukeboxTitleLines(a.Title, textW)
-	if line := jukeboxArtistLine(a.Artist, a.Genre, textW); line != "" {
-		lines = append(lines, line)
+	if !genreLine {
+		if line := jukeboxArtistLine(a.Artist, a.Genre, textW); line != "" {
+			lines = append(lines, line)
+		}
+		return lines
+	}
+	if a.Artist != "" {
+		lines = append(lines, ansi.Truncate(a.Artist, textW, "…"))
+	}
+	if a.Genre != "" {
+		lines = append(lines, theme.Subtle.Render("["+ansi.Truncate(a.Genre, min(20, textW-2), "…")+"]"))
 	}
 	return lines
 }

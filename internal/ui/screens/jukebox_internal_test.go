@@ -45,15 +45,15 @@ func TestRenderJukeboxCard_FixedHeight(t *testing.T) {
 	for _, mode := range []coverMode{coverImage, coverText} {
 		for _, p := range []model.Post{short, long} {
 			for _, selected := range []bool{false, true} {
-				card, _ := renderJukeboxCard(p, selected, 80, mode, true)
+				card, _ := renderJukeboxCard(p, selected, 80, mode)
 				if h := lipgloss.Height(card); h != want {
 					t.Errorf("mode %d post %s selected=%v: height %d, want %d", mode, p.ID, selected, h, want)
 				}
 			}
 		}
 	}
-	plain, _ := renderJukeboxCard(short, false, 80, coverNone, false)
-	sel, _ := renderJukeboxCard(short, true, 80, coverNone, false)
+	plain, _ := renderJukeboxCard(short, false, 80, coverNone)
+	sel, _ := renderJukeboxCard(short, true, 80, coverNone)
 	if lipgloss.Height(plain) != lipgloss.Height(sel) {
 		t.Error("text-only card height depends on selection")
 	}
