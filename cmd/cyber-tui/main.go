@@ -15,6 +15,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/ragnar/cyber-tui/internal/api"
 	"github.com/ragnar/cyber-tui/internal/config"
+	"github.com/ragnar/cyber-tui/internal/player"
 	internalssh "github.com/ragnar/cyber-tui/internal/ssh"
 	"github.com/ragnar/cyber-tui/internal/ui"
 	"github.com/ragnar/cyber-tui/internal/ui/imgview"
@@ -135,7 +136,8 @@ func main() {
 		log.Printf("imgview: KITTY_WINDOW_ID=%q TERM_PROGRAM=%q TERM=%q -> graphicsProtocol=%v",
 			os.Getenv("KITTY_WINDOW_ID"), os.Getenv("TERM_PROGRAM"), os.Getenv("TERM"), gfxProto)
 	}
-	app := ui.NewApp(newClient()).WithGraphicsProtocol(gfxProto).WithSavedPreferences(cfg).WithLogDir(logsDir)
+	musicPlayer := player.New()
+	app := ui.NewApp(newClient()).WithGraphicsProtocol(gfxProto).WithSavedPreferences(cfg).WithLogDir(logsDir).WithPlayer(musicPlayer)
 	// Prefer saved session (token-based) over autoEmail/autoPassword credentials.
 	if cfg.RefreshToken != "" {
 		app = app.WithSavedSession(cfg)
@@ -187,6 +189,7 @@ func main() {
 
 	p := tea.NewProgram(ui.NewRoot(app), opts...)
 	_, runErr := p.Run()
+	musicPlayer.Close()
 	os.Stderr = realStderr
 
 	if crashFile != nil {

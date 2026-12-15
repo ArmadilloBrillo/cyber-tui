@@ -116,12 +116,46 @@ func (m JukeboxModel) SetError(err error) JukeboxModel {
 func (m JukeboxModel) visiblePosts() []model.Post {
 	out := m.posts[:0:0]
 	for _, p := range m.posts {
-		if !hasAudio(p.Attachments) || (m.filterNSFW && p.IsNSFW) || topicMuted(p.Topics, m.mutedTopics) {
-			continue
+		if jukeboxShows(p, m.filterNSFW, m.mutedTopics) {
+			out = append(out, p)
 		}
-		out = append(out, p)
 	}
 	return out
+}
+
+func jukeboxShows(p model.Post, filterNSFW bool, muted map[string]struct{}) bool {
+	return hasAudio(p.Attachments) && !(filterNSFW && p.IsNSFW) && !topicMuted(p.Topics, muted)
+}
+
+// JukeboxTracks returns the audio attachments of the posts the Jukebox would
+// show under these filters, in order. The player uses it for pages it
+// fetches itself.
+func JukeboxTracks(posts []model.Post, filterNSFW bool, mutedTopics []string) []model.Attachment {
+	muted := mutedSet(mutedTopics)
+	var out []model.Attachment
+	for _, p := range posts {
+		if !jukeboxShows(p, filterNSFW, muted) {
+			continue
+		}
+		for _, a := range p.Attachments {
+			if a.Type == "audio" {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
+// Genre returns the active genre filter, "" for all tracks.
+func (m JukeboxModel) Genre() string { return m.genre }
+
+// NextCursor returns the cursor of the page after the loaded ones, "" when
+// there is none.
+func (m JukeboxModel) NextCursor() string {
+	if m.exhausted {
+		return ""
+	}
+	return m.nextCursor
 }
 
 func (m JukeboxModel) loadMore() (JukeboxModel, tea.Cmd) {
@@ -330,6 +364,26 @@ func (m JukeboxModel) SelectedPostID() string {
 		return ""
 	}
 	return visible[m.index].ID
+}
+
+// Tracks returns every audio attachment of the visible posts, in list order,
+// and the index of the selected post's first one (-1 when nothing is
+// selected). The player takes it as its queue.
+func (m JukeboxModel) Tracks() ([]model.Attachment, int) {
+	var tracks []model.Attachment
+	start := -1
+	for i, p := range m.visiblePosts() {
+		for _, a := range p.Attachments {
+			if a.Type != "audio" {
+				continue
+			}
+			if i == m.index && start < 0 {
+				start = len(tracks)
+			}
+			tracks = append(tracks, a)
+		}
+	}
+	return tracks, start
 }
 
 // GetFocusedURLs implements URLProvider: the highlighted post's links,

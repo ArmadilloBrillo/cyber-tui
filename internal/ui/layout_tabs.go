@@ -38,7 +38,7 @@ func (l TabsLayout) View(a *App) string {
 	content := lipgloss.NewStyle().Height(contentHeight).MaxHeight(contentHeight).Render(l.renderActiveScreen(a))
 	base := lipgloss.JoinVertical(lipgloss.Left,
 		l.renderTabBar(a),
-		l.renderFeedPendingBar(a),
+		l.renderSeparatorRow(a),
 		content,
 		l.renderBottomBar(a),
 	)
@@ -187,10 +187,36 @@ func (l TabsLayout) renderTabBar(a *App) string {
 	return tabs + spacer + logo
 }
 
-// renderFeedPendingBar fills the blank separator row below the tab bar with
-// the "N new entries" message while posts are staged from the background
-// feed poll. Hidden during an active refresh so it doesn't sit alongside the
-// viewport's own "fetching new posts..." message for that instant.
+// renderSeparatorRow fills the blank row below the tab bar: the feed's
+// "N new entries" label on the left and the player centred on the row. The
+// player moves right to clear the label, and gives way to it when the row is
+// too narrow for both.
+func (l TabsLayout) renderSeparatorRow(a *App) string {
+	label := l.renderFeedPendingBar(a)
+	if !a.playerState.Active {
+		return label
+	}
+	const gap, minBar = 2, 24
+	lw := lipgloss.Width(label)
+	avail := a.width
+	if lw > 0 {
+		avail -= lw + gap
+		if avail < minBar {
+			return label
+		}
+	}
+	bar := renderNowPlaying(a.playerState, a.queueGenre, avail)
+	start := (a.width - lipgloss.Width(bar)) / 2
+	if lw > 0 {
+		start = max(start, lw+gap)
+	}
+	return label + strings.Repeat(" ", max(0, start-lw)) + bar
+}
+
+// renderFeedPendingBar returns the "N new entries" message while posts are
+// staged from the background feed poll. Hidden during an active refresh so it
+// doesn't sit alongside the viewport's own "fetching new posts..." message
+// for that instant.
 func (l TabsLayout) renderFeedPendingBar(a *App) string {
 	if a.active != screenFeed || a.feed.IsRefreshing() {
 		return ""
@@ -425,7 +451,7 @@ func (l TabsLayout) screenHints(a *App) []hint {
 		}
 		return []hint{{"↑↓", "navigate"}, {"enter", "browse"}, {"m", "mute"}, {"f", "filter"}, {"esc", "back"}, more}
 	case screenJukebox:
-		return []hint{{"↑↓", "navigate"}, {"enter", "open"}, {"o", "open track"}, {"f", "genre"}, more}
+		return []hint{{"↑↓", "navigate"}, {"enter", "open"}, {"P", "play"}, {"o", "open track"}, {"f", "genre"}, more}
 	case screenSearch:
 		if a.search.InputFocused() {
 			return []hint{{"enter", "search"}}
@@ -579,6 +605,16 @@ func (l TabsLayout) helpLines(a App) []string {
 		row("ctrl+j", "attach song (circ, supporter)"),
 		row("q", "quit"),
 	)
+	if a.player != nil {
+		globalRows = append(globalRows,
+			sectionStyle.Render("player"),
+			row("P", "play track, queue the rest (jukebox)"),
+			row("s / ctrl+y", "pause / resume"),
+			row("S", "stop"),
+			row("< >", "previous / next track"),
+			row("[ ]", "volume down / up"),
+		)
+	}
 	globalSection := lipgloss.JoinVertical(lipgloss.Left, globalRows...)
 
 	section := func(title string, extra ...string) string {

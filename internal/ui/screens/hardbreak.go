@@ -26,6 +26,7 @@ var hardBreakReserved = map[string]bool{
 	"alt+d": true, "alt+f": true, "alt+b": true, "alt+c": true, "alt+l": true,
 	"alt+u": true, "alt+<": true, "alt+>": true, "alt+backspace": true, "alt+delete": true,
 	"ctrl+up": true, "ctrl+down": true, // cIRC/C-Mail sent-message history
+	"ctrl+y": true, // player pause
 }
 
 // ValidateHardBreakKey checks a hard-break key. It must carry a modifier
