@@ -173,7 +173,7 @@ func (m JukeboxModel) Update(msg tea.Msg) (JukeboxModel, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		if !m.ready {
-			m.viewport = viewport.New(msg.Width, m.viewportHeight())
+			m.viewport = newViewport(msg.Width, m.viewportHeight())
 			m.ready = true
 		} else {
 			m.viewport.Width = msg.Width
