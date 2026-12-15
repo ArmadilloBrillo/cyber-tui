@@ -42,7 +42,8 @@ cyber-tui/
 │   ├── player/
 │   │   ├── player.go            # mpv-backed player: JSON IPC client, queue, state
 │   │   ├── start_unix.go        # Starts mpv over a close-on-exec socketpair
-│   │   └── start_other.go       # Windows: not supported yet
+│   │   ├── start_windows.go     # Starts mpv over an inherited named-pipe handle (not tried on Windows)
+│   │   └── start_other.go       # Other systems: not supported
 │   ├── ssh/
 │   │   └── server.go            # SSH server (Wish)
 │   └── ui/
@@ -309,7 +310,8 @@ SSH mode is experimental and unauthenticated; startup warns accordingly. The SSH
 
 Plays Jukebox tracks through a background `mpv`, controlled over its JSON
 IPC. `New()` finds mpv on PATH on the first `Play`; mpv runs with
-`--input-ipc-client=fd://3` on a close-on-exec socketpair, so there is no
+`--input-ipc-client=fd://3` on a close-on-exec socketpair (Windows:
+`handle://N`, the client end of an owner-only named pipe), so there is no
 socket file and mpv quits when the TUI exits or is killed. One reader
 goroutine turns mpv events into `State`; `Changes()` is a size-1 channel
 that signals a new state.
