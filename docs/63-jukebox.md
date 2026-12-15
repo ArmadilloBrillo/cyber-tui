@@ -36,24 +36,23 @@ out; `enter` opens the full post in post detail, where you can reply.
 ╭──────────────────────────────────────────────────╮
 │ [cover, 6 rows]            Merry Christmas (I    │
 │                            Don't Wanna Fight…    │
-│                            Ramones [punk]        │
+│                            Ramones               │
+│                            [punk]                │
 │                                                  │
 │                            @hal (3 ↩)            │
-│                                                  │
 ╰──────────────────────────────────────────────────╯
 ```
 
-- Text: the track title (up to 2 lines, then `…`), the artist with the
-  genre dimmed in brackets behind it (`Ramones [punk]`; the artist is cut
-  first so the genre stays visible), and a meta line
-  `@<author> (<n> ↩)` (replies omitted at 0, `[nsfw]` in front for
-  NSFW posts). A revealed content warning adds its `CW:` label
-  above the title.
-- The card uses the first audio attachment. A post without one (the API
-  filters on audio, so this should not happen) renders as one line: the
-  post title or the first line of its content.
-- A content warning that is not revealed shows the `CW:` label and the
-  hidden bar instead of the track, and no cover is fetched.
+- Text: the track title (up to 2 lines, then `…`), the artist, the genre
+  dimmed in brackets on its own line (cut at 20 characters), a blank row,
+  and a meta line `@<author> (<n> ↩)` (replies omitted at 0, `[nsfw]` in
+  front for NSFW posts).
+- The card uses the first audio attachment. Posts without one are left out
+  of the list (`JukeboxModel.visiblePosts`); the API filters on audio, so
+  this should not happen.
+- Content warnings are not shown: the Jukebox shows only the music. A
+  warning covers the post, and post detail applies it (and the reveal
+  setting) when the track is opened.
 
 ### Cover
 
@@ -85,7 +84,7 @@ thumbnails. Both behaviours come from `InlineImageSlot.Cover`.
 | Images on, Kitty or iTerm2 | Cover column, 6 rows inside |
 | Images on, Sixel with a reported cell size | Cover column, 6 rows inside |
 | Images on, Sixel without a reported cell size | Text-art note in the cover column, 6 rows inside, nothing fetched |
-| Images off, no graphics protocol, SSH session, or narrower than 60 columns | Text only, 3 to 5 lines |
+| Images off, no graphics protocol, SSH session, or narrower than 60 columns | Text only, 3 to 5 lines, no blank row |
 
 Covers are only drawn where their size is exact: Kitty and iTerm2 fit the
 image into cells, and Sixel draws real pixels from the cell size the
@@ -98,6 +97,41 @@ The cover column is 27 columns plus a 2-column gap. A 16:9 cover 6 rows tall
 needs about 20 columns on Konsole (cells about 1.9:1) and 24 on Ghostty
 (about 2.2:1); 27 reaches 6 rows on cells up to 2.4:1. On squarer cells the
 cover is narrower and leaves blank columns before the text.
+
+### Track blocks in posts
+
+Post cards show their first audio attachment as a track block, the same
+cover column and text column as a Jukebox card without the meta line (the
+post header already names the poster): in the feed, Guilds, Topics, Search,
+post detail and replies. Plan: `docs/plan-feed-track-covers.md`.
+
+```
+│ @hal  2h  ♫                                     3 replies │
+│ Listening to this all week.                               │
+│                                                           │
+│ [cover, 6 rows]            Merry Christmas (I Don't Wa…   │
+│                            Ramones                        │
+│                            [punk]                         │
+│                                                           │
+│ #music                                                    │
+```
+
+- Order in the card: header, badges, post title, body text, one blank row,
+  the track block, other attachment lines, topics. In post detail the
+  event box follows the block. An audio-only post still gets the blank row.
+- Title, artist and `[genre]` on its own line, as in the Jukebox card.
+- Only the first audio attachment becomes a block, as on the website;
+  further ones keep their `[AUDIO]` line.
+- A content warning hides the block with the rest of the post until it is
+  revealed; no cover is fetched while hidden.
+- Covers, placeholders, sizes and the text-only and text-art cases are the
+  same as for Jukebox cards. A reply's block is indented with the reply,
+  and the 60-column rule uses the card's own width.
+- Code: `appendAttachments` (`internal/ui/screens/render.go`), used by
+  `renderPostBody` (feed and `RenderPost`), `renderFullPost` and
+  `renderReply`. It trims the body first and counts the cover's row from
+  the body's final height, so spliced image bands and the "more lines" row
+  are included. Cover slots are keyed `<screen prefix>:<id>:cover`.
 
 ---
 
@@ -139,7 +173,8 @@ cover is narrower and leaves blank columns before the text.
 
 | Step | Code |
 |---|---|
-| Card | `renderJukeboxCard(post, selected, width, coverMode, revealCW)` in `internal/ui/screens/jukebox.go` |
+| Card | `renderJukeboxCard(post, selected, width, coverMode)` in `internal/ui/screens/jukebox.go`, built from `trackLayout`, `trackLines` and `trackBlock` (shared with post cards) |
+| Image slot | `visibleSlot` (`internal/ui/screens/inlineimage.go`): covers get a 27x6 box, a 6-row visibility check and a `:cover` key; body images keep the full-width band |
 | Cover URL | `jukeboxCover(attachment)` |
 | Cover fetch and placeholders | `App.fetchInlineImageCmd` (`internal/ui/app.go`), `imgview.HTTPStatusError`, built-in images in `internal/ui/imgview/builtin.go` |
 | First load / refresh / genre change | `LoadJukeboxMsg` -> `loadJukeboxCmd` -> `jukeboxLoadedMsg{genre}` -> `JukeboxModel.SetPosts` |
@@ -156,8 +191,6 @@ cover is narrower and leaves blank columns before the text.
   typed.
 - Opening `cyberspace.online/jukebox` links in the tab (`routeURL`); they
   open in the browser.
-- Track covers in the feed and post detail; they still show the one-line
-  `[AUDIO]` entry.
 - The tab bar does not truncate. With Jukebox it renders about 142 columns
   (about 131 before), so on narrower terminals the right end is cut off.
   This predates the Jukebox tab.

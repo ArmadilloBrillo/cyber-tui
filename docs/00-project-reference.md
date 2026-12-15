@@ -387,6 +387,7 @@ Home feed of posts from followed users.
 - `d` on the selected post (own posts only) shows a y/n confirmation overlay; on `y` emits `DeletePostMsg`
 - Dense/relaxed display modes; post content truncated to 4 lines in list view
 - Timezone-aware timestamps via `displayTime()`
+- The first audio attachment renders as a track block with its cover after the body text (`appendAttachments`, `internal/ui/screens/render.go`; shared with Guilds, Topics, Search and post detail; see `docs/63-jukebox.md`, "Track blocks in posts")
 - Every eligible inline image in a post's body renders inline (not just the first) when the InlineImages setting is on and a graphics protocol was detected (`VisibleInlineImages()`, `internal/ui/screens/inlineimage.go`) — see the `internal/ui/imgview` package section for protocol details and `docs/plan-inline-images-improvements.md` for the iTerm2/Sixel repaint workarounds this depends on
 
 Key types: `FeedModel`, `LoadMoreFeedMsg`, `RefreshFeedMsg`, `ShowPostMsg`, `ShowPostForReplyMsg`, `SubmitNewPostMsg` (Content, Title, Topics, IsPublic, IsNSFW), `SaveNewPostAsNoteMsg` (Content, Topics), `DeletePostMsg`  
@@ -554,7 +555,7 @@ Browse the guild directory, drill into threads, and view guild members.
 - Thread feed is a standard paginated post list; `m` opens the member list, `esc` returns to the guild list
 - Thread feed shows a membership hint bar (`J` to join, `L` to leave, `P` to promote an apprenticeship to badge) with y/n confirmation; `GetGuild` is fetched alongside the thread list to populate membership state (`role` is `""`, `"member"`, `"apprentice"`, or `"founder"`)
 - Member list is cursor-paginated oldest-joined first, mixing members and apprentices (role icon `◆`/`•`/`◇`); `enter` navigates to the member's profile, `esc` returns to the thread feed
-- Thread feed now supports inline images the same as Feed (`RenderPost(..., inlineImagesEnabled)`, `VisibleInlineImages()`)
+- Thread feed now supports inline images the same as Feed (`RenderPost(..., inlineImagesEnabled, imageSizeUncertain, revealCW)`, `VisibleInlineImages()` via `visibleSlot`)
 - Profile's Info tab shows an "Apprentice" row listing the viewed user's apprenticeships (fetched via `GetUserGuilds`, non-fatal on error)
 - Guild list icons stay text-only (`◆`/★/☆, `guildIcon()`/`isEmojiIcon()`, unchanged from before feature 48) — a real inline-image badge was attempted and reverted, since `Guild.Icon` values are confirmed live to be Unicode/CLDR emoji character names or an unidentified `dinkie-icons:` set, not a resolvable icon-library code. See `docs/48-badge-icons.md` and `docs/00-api-backlog.md`.
 
@@ -599,7 +600,7 @@ Full-text search across users, posts, and replies — tab `search` (reached via 
 - `esc` peels back one level at a time — type-list → preview → query (focused) — and, from the query box (the outermost level; no result list is showing there, so there's nothing left to peel back), leaves Search entirely and returns to the screen `/` was pressed from (`App.searchReturn`, the same return-to-origin pattern as `profileReturn`/`postDetailReturn`). Also the escape hatch if a search request fails: `SetError` never changes the view, so this is otherwise the only way back to normal tab/quit navigation. `esc` always blurs the query box on its way out so a later arrival via tab-cycling (which doesn't call `FocusQuery`) never inherits a stuck focused state.
 - `j`/`k` navigate a flattened row list (section headers are not selectable); `enter` opens a hit or drills into a "see all" row.
 - User hits emit the shared `ShowUserProfileMsg`; post hits emit `ShowSearchPostMsg`; reply hits emit `ShowSearchReplyMsg{PostID, ReplyID}` (fetches the parent post, then scrolls to the reply — same mechanism as the Notifications reply deep-link).
-- Post hits support inline images the same as Feed (`RenderPost(..., inlineImagesEnabled)`, `VisibleInlineImages()`); user/reply hits never contribute a slot
+- Post hits support inline images the same as Feed (`RenderPost(..., inlineImagesEnabled, imageSizeUncertain, revealCW)`, `VisibleInlineImages()` via `visibleSlot`); user/reply hits never contribute a slot
 
 Key types: `SearchModel`, `SubmitSearchMsg`, `DrillSearchTypeMsg`, `LoadMoreSearchMsg`, `ShowSearchPostMsg`, `ShowSearchReplyMsg`, `LeaveSearchMsg`  
 Key methods: `SetPreview(preview, query)`, `SetTypeResults(hitType, posts, replies, users, cursor)`, `AppendTypeResults(...)`, `FocusQuery()`, `InputFocused()`, `IsInTypeList()`, `LastQuery()`
@@ -610,8 +611,10 @@ Feed entries with an audio attachment (`GET /v1/posts?audio=1`, or
 `genre=<genre>`), tab `jukebox` between `circ` and `journal`, reached via
 `g k` or cycling. `f` opens an app-level genre prompt; pages carry their
 genre and stale ones are dropped. Hideable from Settings ("show jukebox
-tab"). Entries render as track cards (`renderJukeboxCard`): cover, title,
-artist and a meta line, no post content. `jukeboxCover` picks the
+tab"). Entries render as track cards (`renderJukeboxCard`, built from the
+`trackLayout`/`trackLines`/`trackBlock` pieces post cards share): cover,
+title, artist, genre and a meta line, no post content and no content
+warning; posts without audio are left out. `jukeboxCover` picks the
 attachment's `cover`, else the YouTube thumbnail, else the built-in note;
 cover slots set `InlineImageSlot.Cover` (scale up to fill, note
 placeholder on failure). No covers on Sixel without a known cell size

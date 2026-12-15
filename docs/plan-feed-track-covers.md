@@ -3,6 +3,21 @@
 Branch: `feature/feed-track-covers`, stacked on `feature/jukebox-cards`
 (which builds on the unmerged `feature/api-v0.9.7`).
 
+## Status
+
+All phases done (2026-12-15). Changes from the plan after the live check:
+
+- Posts always leave exactly one blank row above the track block, also
+  when there is no text (the website leaves a gap too).
+- The genre is on its own line under the artist, in Jukebox cards and post
+  track blocks alike (the plan had `Artist [genre]`).
+- Jukebox cards no longer show content warnings and leave out posts
+  without an audio attachment.
+- `postImageSlot` gained only a `Cover` flag; the cover box is fixed
+  (27x6), so no separate `Cols`/`Rows`.
+
+Final description: `docs/63-jukebox.md`, "Track blocks in posts".
+
 ## Goal
 
 Show a post's audio attachment as a track block with its cover, like the
