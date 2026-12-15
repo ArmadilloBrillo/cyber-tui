@@ -4,9 +4,8 @@ Branch: `feature/mpv-player`, from `dev`.
 
 ## Status
 
-Plan only, reviewed once (2026-12-15), nothing built. mpv and yt-dlp are
-not installed on the development machine yet, so nothing below has been
-tried against a real mpv.
+Plan reviewed once (2026-12-15). Phase 1 (spike) done, see "Phase 1
+results". Phases 2 to 5 not started.
 
 ## Goal
 
@@ -78,13 +77,16 @@ Manual: https://mpv.io/manual/stable/#json-ipc
 - `observe_property` on `time-pos`, `duration`, `pause`, `idle-active`.
   Title and artist come from the attachment, volume is set by us. After a
   file change `time-pos` can arrive with no `data`: treat as unknown.
-- Stale events: only act on an `end-file` whose `playlist_entry_id` equals
-  the id of the latest `start-file`, and ignore `eof`/`error` while a
-  `loadfile` is unanswered. Otherwise an `eof` for track A arriving after
-  `loadfile B` advances the queue to C and B is skipped. Whether the
-  `loadfile` reply carries the entry id is undocumented: check in Phase 1.
+- Stale events: the `loadfile` reply carries the new `playlist_entry_id`
+  (seen in Phase 1). Only act on an `end-file` whose id equals the latest
+  reply's id, and ignore `eof`/`error` while a `loadfile` is unanswered.
+  Otherwise an `eof` for track A arriving after `loadfile B` advances the
+  queue to C and B is skipped.
 - `end-file`: `eof` plays the next queued track; `error` shows a toast
-  with `file_error` and plays the next one. `stop`, `quit` and `redirect` do nothing.
+  and plays the next one. The toast text is the last `ytdl_hook` error
+  line starting with `ERROR:` (from `request_log_messages error`), for
+  example "This video is unavailable"; else `file_error`, which for a
+  failed YouTube track is only "unrecognized file format". `stop`, `quit` and `redirect` do nothing.
 - Each track is `loadfile <url> replace`. The queue lives in Go, so no
   version-dependent `append-play` flags.
 - The player handles `eof` itself (Bubble Tea is not in that loop). It
@@ -214,6 +216,28 @@ started by it is still open and confirm mpv exits. Also check:
 - on macOS (if available), whether mpv shows a Dock icon with `--vid=no`.
 
 Expect the design to change after this.
+
+### Phase 1 results (2026-12-15)
+
+mpv 0.41.0, yt-dlp 2026.12.12, no Deno, Linux (PipeWire). Spike outside
+the repo, real tracks from `GET /v1/posts?audio=1` (49 YouTube, 1 latex
+in 50 posts).
+
+| Check | Result |
+|---|---|
+| Start over `socketpair` + `--input-ipc-client=fd://3` | Works on 0.41.0 |
+| `loadfile` reply | `{"data":{"playlist_entry_id":N}}` |
+| `observe_property` initial value | Sent at once (no `data` while nothing is loaded) |
+| YouTube, `loadfile` to `file-loaded` | About 2.0 s |
+| latex MP3, same | 0.6 to 0.7 s; `--ytdl=no` makes no difference |
+| Skip while a YouTube track plays | Next track loaded 5.2 s later (seen once); from idle 0.7 s |
+| Rapid `loadfile B`, `loadfile C` | B never starts while a track plays (no events); from idle B gets `start-file` then `end-file stop` |
+| Natural end | `end-file reason eof`, then `idle` |
+| Removed video | `ytdl_hook` errors "ERROR: [youtube] <id>: This video is unavailable", then `end-file reason error`, `file_error` "unrecognized file format" |
+| Pause, `add volume` | Work; `pause` change event follows |
+| Deno missing | No warning, YouTube plays (for now) |
+| kill -9 of the parent with a long-lived child (stand-in for a browser) | mpv exits within 1 s; the child holds only `/dev/null` fds |
+| macOS Dock icon | Not tested, no Mac |
 
 ### Phase 2: `internal/player`
 
