@@ -51,3 +51,25 @@ func TestJukeboxTracksFunc_AppliesListFilters(t *testing.T) {
 		t.Errorf("unfiltered = %d tracks, want 4", len(got))
 	}
 }
+
+func TestFeedSelectedTrack(t *testing.T) {
+	two := trackPost("a")
+	two.Attachments = append([]model.Attachment{{Type: "image", Src: "https://x/y.png"}}, two.Attachments...)
+	m := screens.NewFeedModel().SetPosts([]model.Post{two, {ID: "n"}}, "")
+	if at, ok := m.SelectedTrack(); !ok || at.Title != "Song a" {
+		t.Errorf("SelectedTrack = %q, %v; want Song a", at.Title, ok)
+	}
+	if _, ok := screens.NewFeedModel().SelectedTrack(); ok {
+		t.Error("empty feed has a track")
+	}
+}
+
+func TestPostDetailTrack(t *testing.T) {
+	m := screens.NewPostDetailModel().SetPost(trackPost("a"))
+	if at, ok := m.Track(); !ok || at.Title != "Song a" {
+		t.Errorf("Track = %q, %v; want Song a", at.Title, ok)
+	}
+	if _, ok := screens.NewPostDetailModel().SetPost(model.Post{ID: "x"}).Track(); ok {
+		t.Error("post without audio has a track")
+	}
+}

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,8 +11,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/ragnar/cyber-tui/internal/api"
+	"github.com/ragnar/cyber-tui/internal/config"
 	"github.com/ragnar/cyber-tui/internal/model"
 	"github.com/ragnar/cyber-tui/internal/player"
+	"github.com/ragnar/cyber-tui/internal/ui/screens"
 	"github.com/ragnar/cyber-tui/internal/ui/theme"
 )
 
@@ -135,7 +138,7 @@ func TestPlayKey_PlaysJukeboxSnapshot(t *testing.T) {
 	}
 }
 
-func TestPlayKey_OnlyOnJukebox(t *testing.T) {
+func TestPlayKey_NotOnGuilds(t *testing.T) {
 	a, f := appWithPlayer()
 	a.active = screenGuilds
 	press(&a, keyMsg("P"))
@@ -177,7 +180,7 @@ func TestPlayKey_SSH(t *testing.T) {
 
 func TestPlayerChanged_ErrorToastOnce(t *testing.T) {
 	a, f := appWithPlayer()
-	f.state = player.State{Active: true, Err: "ERROR: [youtube] x: This video is unavailable", ErrSeq: 1}
+	f.state = player.State{Active: true, Err: "track failed: [youtube] x: This video is unavailable", ErrSeq: 1}
 	a2, _ := a.handlePlayerChanged()
 	if a2.notifyText != "track failed: [youtube] x: This video is unavailable" {
 		t.Errorf("notify %q", a2.notifyText)
@@ -459,5 +462,180 @@ func TestRenderNowPlaying_OneReversedStyle(t *testing.T) {
 	want := theme.Highlight.Reverse(true).Render(ansi.Strip(got))
 	if got != want {
 		t.Errorf("bar is not one reversed span:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestPlayerChanged_YtdlMissingShown(t *testing.T) {
+	a, f := appWithPlayer()
+	f.state = player.State{Err: player.YtdlMissing, ErrSeq: 1}
+	a2, _ := a.handlePlayerChanged()
+	if a2.notifyText != player.YtdlMissing {
+		t.Errorf("notify %q, want %q", a2.notifyText, player.YtdlMissing)
+	}
+}
+
+func TestPlaybackOff_PKeyOpensBrowserInstead(t *testing.T) {
+	a, f := jukeboxApp()
+	a.audioPlayback = false
+	_, cmd := press(&a, keyMsg("P"))
+	if len(f.calls) != 0 {
+		t.Errorf("player used with playback off: %v", f.calls)
+	}
+	if cmd == nil {
+		t.Error("no browser command")
+	}
+}
+
+func TestPlaybackOff_PlayerKeysFallThrough(t *testing.T) {
+	a, f := appWithPlayer()
+	a.audioPlayback = false
+	for _, k := range []string{"s", "S", ">", "<", "]", "["} {
+		if _, _, handled := a.handleKeys(keyMsg(k)); handled {
+			t.Errorf("%q consumed with playback off", k)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("player used: %v", f.calls)
+	}
+}
+
+func TestPlaybackOff_HintAndHelpHidden(t *testing.T) {
+	a, _ := appWithPlayer()
+	a.active, a.width = screenJukebox, 120
+	has := func(a App) (hint, help bool) {
+		for _, h := range (TabsLayout{}).screenHints(&a) {
+			hint = hint || h.key == "P"
+		}
+		help = strings.Contains(ansi.Strip(strings.Join((TabsLayout{}).helpLines(a), "\n")), "player")
+		return
+	}
+	if hint, help := has(a); !hint || !help {
+		t.Errorf("playback on: hint %v help %v, want both", hint, help)
+	}
+	a.audioPlayback = false
+	if hint, help := has(a); hint || help {
+		t.Errorf("playback off: hint %v help %v, want neither", hint, help)
+	}
+}
+
+func TestPlaybackSetting_SaveOffStopsAndPersists(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if err := config.Save(config.Config{}); err != nil {
+		t.Fatalf("config.Save: %v", err)
+	}
+	a, f := appWithPlayer()
+	a.settingsLoaded = true
+	m, cmd := a.Update(screens.SaveSettingsMsg{Settings: a.settings, Prefs: screens.LocalPrefs{AudioPlayback: false, ShowGlobeTab: true, ShowJukeboxTab: true}})
+	m, cmd = m.(App).Update(cmd())
+	cmdYields[struct{}](cmd)
+	if m.(App).audioPlayback {
+		t.Error("audioPlayback still on")
+	}
+	if !slices.Contains(f.calls, "stop") {
+		t.Errorf("calls %v, want a stop", f.calls)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if !cfg.NoAudioPlayback {
+		t.Error("config NoAudioPlayback not saved")
+	}
+}
+
+func TestPlaybackSetting_FromConfig(t *testing.T) {
+	if !newTestApp().audioPlayback {
+		t.Error("playback off by default")
+	}
+	if newTestApp().WithSavedPreferences(config.Config{NoAudioPlayback: true}).audioPlayback {
+		t.Error("NoAudioPlayback in config left playback on")
+	}
+}
+
+func audioPost(id string, tracks ...string) model.Post {
+	p := model.Post{ID: id, Content: "listening"}
+	for _, t := range tracks {
+		p.Attachments = append(p.Attachments, model.Attachment{Type: "audio", Origin: "latex", Src: "https://latex.gg/share/" + t + ".mp3", Title: t})
+	}
+	return p
+}
+
+func feedApp(posts ...model.Post) (App, *fakePlayer) {
+	a, f := appWithPlayer()
+	a.active = screenFeed
+	a.feed = a.feed.SetPosts(posts, "")
+	return a, f
+}
+
+func TestPlayKey_FeedPlaysOnlyThatTrack(t *testing.T) {
+	a, f := feedApp(audioPost("1", "first", "second"), audioPost("2", "other"))
+	a.queueGenre, a.queueCursor = "rnb", "c9"
+	a2, _ := press(&a, keyMsg("P"))
+	if len(f.tracks) != 1 || f.tracks[0].Title != "first" || f.start != 0 {
+		t.Fatalf("Play(%v, %d), want only the post's first track", f.tracks, f.start)
+	}
+	if a2.queueGenre != "" || a2.queueCursor != "" {
+		t.Errorf("queue genre %q cursor %q, want none: nothing should follow", a2.queueGenre, a2.queueCursor)
+	}
+}
+
+func TestPlayKey_FeedPostWithoutAudio(t *testing.T) {
+	a, f := feedApp(model.Post{ID: "1", Content: "no music"})
+	press(&a, keyMsg("P"))
+	if len(f.calls) != 0 {
+		t.Errorf("player used for a post without audio: %v", f.calls)
+	}
+}
+
+func TestPlayKey_FeedPlaybackOffOpensBrowser(t *testing.T) {
+	a, f := feedApp(audioPost("1", "first"))
+	a.audioPlayback = false
+	_, cmd := press(&a, keyMsg("P"))
+	if len(f.calls) != 0 || cmd == nil {
+		t.Errorf("calls %v cmd %v; want no player call and a browser command", f.calls, cmd != nil)
+	}
+}
+
+func TestPlayKey_PostDetailPlaysThePostsTrack(t *testing.T) {
+	a, f := appWithPlayer()
+	a.active = screenPostDetail
+	a.postDetail = a.postDetail.SetPost(audioPost("1", "song"))
+	a2, _ := press(&a, keyMsg("P"))
+	if len(f.tracks) != 1 || f.tracks[0].Title != "song" {
+		t.Fatalf("Play(%v), want the post's track", f.tracks)
+	}
+	if a2.queueCursor != "" {
+		t.Errorf("queue cursor %q, want none", a2.queueCursor)
+	}
+}
+
+func TestPlayHint_FeedAndPostDetail(t *testing.T) {
+	hasP := func(a App) bool {
+		for _, h := range (TabsLayout{}).screenHints(&a) {
+			if h.key == "P" {
+				return true
+			}
+		}
+		return false
+	}
+	a, _ := feedApp(audioPost("1", "song"))
+	if !hasP(a) {
+		t.Error("feed: no P hint on an audio post")
+	}
+	a.audioPlayback = false
+	if hasP(a) {
+		t.Error("feed: P hint with playback off")
+	}
+	b, _ := feedApp(model.Post{ID: "1"})
+	if hasP(b) {
+		t.Error("feed: P hint on a post without audio")
+	}
+	c, _ := appWithPlayer()
+	c.active = screenPostDetail
+	c.postDetail = c.postDetail.SetPost(audioPost("1", "song"))
+	if !hasP(c) {
+		t.Error("post detail: no P hint on an audio post")
 	}
 }

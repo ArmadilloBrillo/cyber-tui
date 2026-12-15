@@ -99,6 +99,9 @@ type SharedConfigMsg struct {
 	ShowGlobeTab bool
 	// ShowJukeboxTab is the same for the Jukebox tab (config HideJukeboxTab).
 	ShowJukeboxTab bool
+	// AudioPlayback is in-app playback through mpv (config NoAudioPlayback,
+	// inverted). Read by the settings screen only.
+	AudioPlayback bool
 	// KeywordAlerts is the user's raw preference (config.Config.KeywordAlerts),
 	// used by the settings screen to display/edit the list and by every
 	// content-scanning hook (cIRC, C-Mail, feed, replies) to know what to

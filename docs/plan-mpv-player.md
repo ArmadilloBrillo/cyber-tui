@@ -163,6 +163,7 @@ detail views keep compose focused, so only `ctrl+y` works there.
 | Key | Action |
 |---|---|
 | `P` (Jukebox) | Play the selected track; queue the rest of the list after it |
+| `P` (Feed, Post Detail) | Play the selected post's track only; nothing follows (added 2026-12-15) |
 | `s` / `ctrl+y` | Pause / resume (`ctrl+y` also while typing) |
 | `S` | Stop and clear the queue |
 | `>` / `<` | Next / previous |

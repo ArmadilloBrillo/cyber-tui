@@ -47,7 +47,7 @@ func (a *App) handlePlayerChanged() (*App, tea.Cmd) {
 	if s := a.playerState; s.ErrSeq > a.playerErrSeq {
 		a.playerErrSeq = s.ErrSeq
 		var n tea.Cmd
-		*a, n = a.notify(notifyWarn, "track failed: "+strings.TrimPrefix(s.Err, "ERROR: "))
+		*a, n = a.notify(notifyWarn, s.Err)
 		cmd = tea.Batch(cmd, n)
 	}
 	return a, cmd
@@ -94,10 +94,34 @@ func toTracks(atts []model.Attachment) []player.Track {
 	return tracks
 }
 
-// playSelectedTrack plays the Jukebox selection and queues the rest of the
-// list; further pages of the same genre follow (fetchQueuePageCmd). Without
-// mpv the track opens in the browser instead.
+// playerOn reports whether in-app playback is available: a local session
+// with the "play music in app" setting on.
+func (a App) playerOn() bool { return a.player != nil && a.audioPlayback }
+
+// playSelectedTrack plays the selected track. On the Jukebox it queues the
+// rest of the list, and further pages of the same genre follow
+// (fetchQueuePageCmd); on the Feed and Post Detail it plays that one track.
+// Without mpv the track opens in the browser instead.
 func (a *App) playSelectedTrack() (*App, tea.Cmd, bool) {
+	switch a.active {
+	case screenJukebox:
+		atts, start := a.jukebox.Tracks()
+		return a.playTracks(atts, start, a.jukebox.Genre(), a.jukebox.NextCursor())
+	case screenFeed:
+		if at, ok := a.feed.SelectedTrack(); ok {
+			return a.playTracks([]model.Attachment{at}, 0, "", "")
+		}
+	case screenPostDetail:
+		if at, ok := a.postDetail.Track(); ok {
+			return a.playTracks([]model.Attachment{at}, 0, "", "")
+		}
+	}
+	return a, nil, false
+}
+
+// playTracks plays atts from start. genre and cursor set where the queue
+// fetches more ("" cursor: nothing follows).
+func (a *App) playTracks(atts []model.Attachment, start int, genre, cursor string) (*App, tea.Cmd, bool) {
 	if a.player == nil {
 		if a.ephemeral {
 			var cmd tea.Cmd
@@ -106,16 +130,18 @@ func (a *App) playSelectedTrack() (*App, tea.Cmd, bool) {
 		}
 		return a, nil, true
 	}
-	atts, start := a.jukebox.Tracks()
 	if start < 0 {
 		return a, nil, true
+	}
+	if !a.audioPlayback {
+		return a, openExternalURL(atts[start].Src), true
 	}
 	tracks := toTracks(atts)
 	var cmd tea.Cmd
 	switch err := a.player.Play(tracks, start); {
 	case err == nil:
 		a.queueGen++
-		a.queueGenre, a.queueCursor, a.queueLoading = a.jukebox.Genre(), a.jukebox.NextCursor(), false
+		a.queueGenre, a.queueCursor, a.queueLoading = genre, cursor, false
 		if !a.playerWaiting {
 			a.playerWaiting = true
 			cmd = a.waitPlayerCmd()

@@ -263,7 +263,7 @@ var settingsGroups = []settingsGroup{
 		},
 	},
 	{
-		title: "images",
+		title: "media",
 		items: []settingsItem{
 			{
 				label: "image viewer", kind: "enum",
@@ -364,6 +364,11 @@ var settingsGroups = []settingsGroup{
 					return m.local.ImageViewer != "browser" && m.local.Dithering
 				},
 			},
+			{
+				label: "play music in app", kind: "bool",
+				getBool: func(m SettingsModel) bool { return m.local.AudioPlayback },
+				toggle:  func(m SettingsModel) SettingsModel { m.local.AudioPlayback = !m.local.AudioPlayback; return m },
+			},
 		},
 	},
 	{
@@ -418,6 +423,7 @@ type LocalPrefs struct {
 	DesktopNotifications    bool
 	ShowGlobeTab            bool // positive polarity of config HideGlobeTab
 	ShowJukeboxTab          bool // positive polarity of config HideJukeboxTab
+	AudioPlayback           bool // positive polarity of config NoAudioPlayback
 	RevealContentWarnings   bool
 	DebugLog                bool
 	ConfirmExit             bool
@@ -613,6 +619,7 @@ func (m SettingsModel) Update(msg tea.Msg) (SettingsModel, tea.Cmd) {
 				DesktopNotifications:    msg.DesktopNotifications,
 				ShowGlobeTab:            msg.ShowGlobeTab,
 				ShowJukeboxTab:          msg.ShowJukeboxTab,
+				AudioPlayback:           msg.AudioPlayback,
 				RevealContentWarnings:   msg.RevealContentWarnings,
 				DebugLog:                msg.DebugLog,
 				ConfirmExit:             msg.ConfirmExit,

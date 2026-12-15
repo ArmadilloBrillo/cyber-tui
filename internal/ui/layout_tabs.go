@@ -379,6 +379,9 @@ func (l TabsLayout) screenHints(a *App) []hint {
 		if a.feed.CanEditSelected() {
 			hints = append(hints, hint{"e", "edit"})
 		}
+		if _, ok := a.feed.SelectedTrack(); ok && a.playerOn() {
+			hints = append(hints, hint{"P", "play"})
+		}
 		return append(hints, more)
 	case screenPostDetail:
 		if a.postDetail.ComposeActive() {
@@ -397,6 +400,9 @@ func (l TabsLayout) screenHints(a *App) []hint {
 		}
 		if a.postDetail.HasTheme() {
 			hints = append(hints, hint{"T", "try theme"})
+		}
+		if _, ok := a.postDetail.Track(); ok && a.playerOn() {
+			hints = append(hints, hint{"P", "play"})
 		}
 		return append(hints, hint{"esc", "back"}, more)
 	case screenProfile:
@@ -451,6 +457,9 @@ func (l TabsLayout) screenHints(a *App) []hint {
 		}
 		return []hint{{"↑↓", "navigate"}, {"enter", "browse"}, {"m", "mute"}, {"f", "filter"}, {"esc", "back"}, more}
 	case screenJukebox:
+		if !a.playerOn() {
+			return []hint{{"↑↓", "navigate"}, {"enter", "open"}, {"o", "open track"}, {"f", "genre"}, more}
+		}
 		return []hint{{"↑↓", "navigate"}, {"enter", "open"}, {"P", "play"}, {"o", "open track"}, {"f", "genre"}, more}
 	case screenSearch:
 		if a.search.InputFocused() {
@@ -605,10 +614,10 @@ func (l TabsLayout) helpLines(a App) []string {
 		row("ctrl+j", "attach song (circ, supporter)"),
 		row("q", "quit"),
 	)
-	if a.player != nil {
+	if a.playerOn() {
 		globalRows = append(globalRows,
 			sectionStyle.Render("player"),
-			row("P", "play track, queue the rest (jukebox)"),
+			row("P", "play track (jukebox, feed, post detail; the jukebox queues the rest)"),
 			row("s / ctrl+y", "pause / resume"),
 			row("S", "stop"),
 			row("< >", "previous / next track"),
