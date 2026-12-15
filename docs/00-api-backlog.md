@@ -1,6 +1,6 @@
 # API Backlog — Outstanding Features & Known Issues
 
-Tracks gaps between the cyberspace.online API (v0.9.5) and what is currently implemented in the TUI client.
+Tracks gaps between the cyberspace.online API (v0.9.7) and what is currently implemented in the TUI client.
 Update this file whenever a feature is implemented or an issue is discovered/resolved.
 
 ---
@@ -36,6 +36,7 @@ These bugs exist in the server — no client-side fix is possible. Report to the
 | `/docs.md` | GET | **Resolved — client updated same day** | `docs.md` now reports v0.8.11 live. Only content change: `GET /v1/notifications/unread-count`'s docs now state that switched-off notification types never affect `exact` (example given: `{ "count": 2, "exact": true }` with 2 visible unread and a muted pile) — fixes the count/list skew logged in the `/v1/notifications` vs `/v1/notifications/unread-count` row above. `docs/00-latest-api-reference.md` re-fetched and diffed (only the version header and this one paragraph changed); the TUI's client-side pagination workaround for the same bug was reverted the same day, back to calling `GetUnreadNotificationCount()` directly. | 2026-09-22 |
 | `/docs.md` | GET | **Resolved** | `docs.md` now reports v0.9.4 live (previous snapshot on file was v0.9.2; v0.9.3 was never captured). `docs/00-latest-api-reference.md` re-fetched and diffed, see `docs/api-diff-v0.9.2-to-v0.9.4.diff`. Changes: `repliesDisabled` on entries, `/spin` and `/tarot` commands, `isTarot`/`tarot` message fields. Added to the API v0.9.4 section below; plan in `docs/61-api-v0.9.4.md`. | 2026-11-19 |
 | `/docs.md` | GET | **Resolved** | `docs.md` now reports v0.9.5 live. `docs/00-latest-api-reference.md` re-fetched and diffed, see `docs/api-diff-v0.9.4-to-v0.9.5.diff`. Changes: events on entries and guild threads (attend, attendees, four event notification types), `/art` allowed in C-Mail, `/8ball` question optional. Added to the API v0.9.5 section below. Re-checked 2026-12-09: live spec still v0.9.5, identical to the snapshot. | 2026-12-08 |
+| `/docs.md` | GET | **Resolved** | `docs.md` now reports v0.9.7 live (v0.9.6 was never captured). `docs/00-latest-api-reference.md` re-fetched and diffed, see `docs/api-diff-v0.9.5-to-v0.9.7.diff`. Changes: account-state 403s (`BANNED`, account deleted, deletion pending) on login, refresh and every authenticated endpoint; logging in cancels a pending deletion; `audio=1` and `genre` filters on `GET /v1/posts`. Added to the API v0.9.7 section below; plan in `docs/plan-api-v0.9.7.md`. | 2026-12-14 |
 
 ---
 
@@ -317,7 +318,7 @@ Changes from v0.8.12, see `docs/api-diff-v0.8.12-to-v0.9.0.diff`.
 | `contentWarning` on posts | Optional, max 60 chars on create/edit (`""` or `null` removes it). Clients show `CW: <contentWarning>` and reveal title, body and attachments on request. | **Done** (PR #203): sent from compose/edit, gated in feed and post detail, plus a setting to always reveal |
 | `colorNicknames` setting | Default off. Colours usernames in cIRC message lines; hue is `fnv32a(lowercase(username)) % 360`, lightness chosen by the client to suit the background. Needs the settings field, a Settings screen toggle and cIRC line rendering. | **Done**, see `docs/58-circ-color-nicknames-localtime.md` |
 | `/localtime HH:MM` command | cIRC only. Posts "It's HH:MM o'clock where @you is"; the client must supply local time (24h) since the server can't see the clock. Was rejected client-side as an unknown command (missing from `circOnlySlashCommands`); now allowed, and a bare `/localtime` is filled in with the current time. | **Done**, see `docs/58-circ-color-nicknames-localtime.md` |
-| `audioAttachment` `origin: "latex"` | Website-posted tracks (entries and cIRC/C-Mail `/song`) can carry `origin: "latex"` with a direct MP3 `src` and a `cover` image URL. The API only accepts YouTube on create, so ctrl+j is unaffected. The read path has no YouTube assumptions: the `[AUDIO]` line renders regardless of origin, `o` opens the MP3 `src`, and an untouched attachment is preserved on post edit. `cover` is not decoded (`wireAttachment`, `internal/api/client.go:76-83`) or shown. As of 2026-10-31 no latex track was found live (about 350 posts and 300 cIRC messages checked). | Deferred: revisit cover display when a live example exists |
+| `audioAttachment` `origin: "latex"` | Website-posted tracks (entries and cIRC/C-Mail `/song`) can carry `origin: "latex"` with a direct MP3 `src` and a `cover` image URL. The API only accepts YouTube on create, so ctrl+j is unaffected. The read path has no YouTube assumptions: the `[AUDIO]` line renders regardless of origin, `o` opens the MP3 `src`, and an untouched attachment is preserved on post edit. Live 2026-12-14: 1 of 50 Jukebox tracks is `latex`, with a webp `cover` on `bunker.cyberspace.online`. | **Done for entries**: `cover` is decoded into `Attachment.Cover` (never sent) and shown as the track cover in the Jukebox and in post cards (feed, Guilds, Topics, Search, post detail; `docs/63-jukebox.md`). Not decoded on cIRC/C-Mail `audioAttachment` |
 | `imageColor` setting | Default off. Renders images in colour instead of the theme's foreground/background. On the website it keeps the dithering and switches the shader to a per-channel web-safe palette. Now backs a Settings dithering "color" row (`monochrome` / `color`) and is sent on `PATCH`. | **Done**, see `docs/60-image-color.md` |
 | `imagePixelSize` values documented | One of `rough`, `medium`, `sharp`, `crisp`. Now backs the Settings dithering "sharpness" row and is sent on `PATCH`; replaces the local `ditherSharpness` config key. | **Done** (PR #205), see `docs/59-image-pixel-size.md` |
 | cIRC history limits | Scrollback stops at the newest 1000 messages or 180 days. RTDB reads now require `orderBy="timestamp"` with `limitToLast` up to 1000 and deny `endAt`/`endBefore`; scrollback must use `GET /v1/circ/:roomId`. Client RTDB reads use `limitToLast=50` without `endBefore` (`client.go:1999`, `:2671`), so no change needed. A `before` past the limit returns an empty page (confirmed live 2026-11-02); `PrependMessages` marks history exhausted on an empty page and stops further fetches (`internal/ui/screens/chatrooms.go:1052`, covered by `TestChatrooms_PrependMessages_EmptyMarksExhausted`). The `cursor: null` on the last page inside the limit is ignored, costing one extra empty request. | No change needed, verified |
@@ -351,6 +352,19 @@ Changes from v0.9.4, see `docs/api-diff-v0.9.4-to-v0.9.5.diff`. Plans in `docs/p
 | Event notifications | `event_attending`, `event_starting`, `event_rescheduled`, `event_cancelled`; `metadata` carries `eventTitle`, `eventStartAt`, `postSlug`, `authorUsername`. | **Done**: summary text and icon in the notifications list, and an `events` category in the filter panel (`f`) |
 | `/art` in C-Mail | `/art <ascii art>` no longer cIRC only. | **Done**: allowed in C-Mail, drawn verbatim inside the chat bubble and cut to its width. See `docs/plan-cmail-art.md` |
 | `/8ball [question]` | The question is now optional. | **Done**: client never required it; mock `/help` text updated |
+
+### API v0.9.7 (2026-12-14)
+
+Changes from v0.9.5, see `docs/api-diff-v0.9.5-to-v0.9.7.diff`. Plan in `docs/plan-api-v0.9.7.md`.
+
+| Area | Description | Priority |
+|---|---|---|
+| Account-state 403s | `403 BANNED`, `403 FORBIDDEN` "Account is deleted" and "Account is scheduled for deletion" on login, refresh and every authenticated endpoint. | **Done**: `api.AccountBlocked` classifies them; such errors match `ErrUnauthorized`, so every sign-out path handles them. "Account is deleted" from a non-auth endpoint counts only when a refresh fails the same way (it can be about another account). The login screen shows why; a blocked account's saved refresh token is cleared at startup; idle users are signed out through the background polls |
+| Deletion grace period | Logging in within 30 days of a deletion request cancels it. | **N/A**: server-side; the login response doesn't say whether a deletion was cancelled |
+| `GET /v1/posts?audio=1` / `genre=<slug>` | Only entries with an audio attachment (the jukebox), optionally one genre. | **Done**: Jukebox tab (`g k`) with a typed genre filter (`f`). See `docs/63-jukebox.md` |
+| `hideAudioInFeed` setting | Not new in v0.9.7. Live check 2026-12-14: the server does not filter `GET /v1/posts` by it. | **Done**: read, saved back and toggled in Settings; the feed hides audio posts itself |
+| Jukebox playback | The TUI has no audio output; tracks open in the browser. | **Backlog**: local playback via `mpv`, see `docs/00-youtube-audio-player-idea.md` (not possible over SSH) |
+| Jukebox genre picker | A picker needs the list of genres. | **Backlog**: blocked on an API endpoint that lists genres; the genre is typed for now |
 
 ### Replies
 

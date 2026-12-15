@@ -1409,3 +1409,25 @@ func TestSettings_OtherNotifications_DoNotAffectDirty(t *testing.T) {
 		t.Error("a distinct but equal OtherNotifications map should not mark dirty")
 	}
 }
+
+func TestSettings_HideAudioInFeed_ToggleSavesRemote(t *testing.T) {
+	m := initSettings(defaultSettings())
+	m.cursor = itemIndex(t, m, "hide audio in feed")
+	m, _ = m.Update(keyMsg("space"))
+	if !m.settings.HideAudioInFeed {
+		t.Fatal("space should toggle HideAudioInFeed on")
+	}
+
+	var got tea.Msg
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if cmd != nil {
+		got = cmd()
+	}
+	save, ok := got.(SaveSettingsMsg)
+	if !ok {
+		t.Fatal("ctrl+s should emit SaveSettingsMsg")
+	}
+	if !save.Settings.HideAudioInFeed || !save.RemoteChanged {
+		t.Errorf("SaveSettingsMsg HideAudioInFeed=%v RemoteChanged=%v, want both true", save.Settings.HideAudioInFeed, save.RemoteChanged)
+	}
+}

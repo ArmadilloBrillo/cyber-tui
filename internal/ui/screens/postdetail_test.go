@@ -915,3 +915,43 @@ func TestPostDetail_View_RepliesDisabled_ShowsMarker(t *testing.T) {
 		t.Error("post detail missing [replies off] marker")
 	}
 }
+
+func pdTrack(title string) model.Attachment {
+	return model.Attachment{Type: "audio", Src: "https://youtu.be/dQw4w9WgXcQ", Title: title, Artist: "Ramones", Genre: "punk"}
+}
+
+// The post's track block comes before its event box, with the cover on the
+// title's row; a nested reply's block is indented with the reply.
+func TestPostDetail_TrackBlocks(t *testing.T) {
+	m := initPostDetail()
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 80})
+	m, _ = m.Update(screens.SharedConfigMsg{InlineImagesEnabled: true})
+
+	post := pdPost("p1")
+	post.Attachments = []model.Attachment{pdTrack("Post Song")}
+	post.Event = &model.Event{Title: "stream", StartAt: time.Now().Add(48 * time.Hour), Location: "cIRC #music"}
+	m = m.SetPost(post)
+	parent := pdReply("r1", "", "someone", time.Now())
+	child := pdReply("r2", "r1", "other", time.Now())
+	child.Attachments = []model.Attachment{pdTrack("Reply Song")}
+	m = m.SetReplies([]model.Reply{parent, child})
+
+	view := ansi.Strip(m.View())
+	if i, j := strings.Index(view, "Post Song"), strings.Index(view, "cIRC #music"); i < 0 || j < 0 || i > j {
+		t.Errorf("want the track block before the event box:\n%s", view)
+	}
+	lines := strings.Split(view, "\n")
+	slots := m.VisibleInlineImages()
+	if len(slots) != 2 {
+		t.Fatalf("slots = %+v, want the post's and the reply's covers", slots)
+	}
+	for _, s := range slots {
+		want := map[string]string{"post:p1:cover": "Post Song", "reply:r2:cover": "Reply Song"}[s.Key]
+		if want == "" || !s.Cover || s.Row >= len(lines) || !strings.Contains(lines[s.Row], want) {
+			t.Errorf("slot %+v: want a cover on the %q row", s, want)
+		}
+	}
+	if s := slots[1]; s.Key != "reply:r2:cover" || s.ColIndent != 2+3 {
+		t.Errorf("reply cover = %+v, want ColIndent 5 (one nesting level)", s)
+	}
+}

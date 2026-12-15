@@ -137,6 +137,14 @@ var settingsGroups = []settingsGroup{
 				},
 			},
 			{
+				label: "hide audio in feed", kind: "bool",
+				getBool: func(m SettingsModel) bool { return m.settings.HideAudioInFeed },
+				toggle: func(m SettingsModel) SettingsModel {
+					m.settings.HideAudioInFeed = !m.settings.HideAudioInFeed
+					return m
+				},
+			},
+			{
 				// Internally tracked as feedManualRefreshOnly (true = off);
 				// inverted here so "on" reads as the enabled state — see
 				// docs/39-feed-background-poll.md.
@@ -241,6 +249,14 @@ var settingsGroups = []settingsGroup{
 				getBool: func(m SettingsModel) bool { return m.local.ShowGlobeTab },
 				toggle: func(m SettingsModel) SettingsModel {
 					m.local.ShowGlobeTab = !m.local.ShowGlobeTab
+					return m
+				},
+			},
+			{
+				label: "show jukebox tab", kind: "bool",
+				getBool: func(m SettingsModel) bool { return m.local.ShowJukeboxTab },
+				toggle: func(m SettingsModel) SettingsModel {
+					m.local.ShowJukeboxTab = !m.local.ShowJukeboxTab
 					return m
 				},
 			},
@@ -401,6 +417,7 @@ type LocalPrefs struct {
 	TypingIndicatorsEnabled bool // positive polarity of config TypingIndicatorsDisabled
 	DesktopNotifications    bool
 	ShowGlobeTab            bool // positive polarity of config HideGlobeTab
+	ShowJukeboxTab          bool // positive polarity of config HideJukeboxTab
 	RevealContentWarnings   bool
 	DebugLog                bool
 	ConfirmExit             bool
@@ -497,6 +514,7 @@ func settingsEqual(a, b model.Settings) bool {
 		a.ShowFollowerCount == b.ShowFollowerCount &&
 		a.AutoWatchOnReply == b.AutoWatchOnReply &&
 		a.ShowGuildPostsInFeed == b.ShowGuildPostsInFeed &&
+		a.HideAudioInFeed == b.HideAudioInFeed &&
 		a.ColorNicknames == b.ColorNicknames &&
 		a.ImagePixelSize == b.ImagePixelSize &&
 		a.ImageColor == b.ImageColor &&
@@ -594,6 +612,7 @@ func (m SettingsModel) Update(msg tea.Msg) (SettingsModel, tea.Cmd) {
 				TypingIndicatorsEnabled: msg.TypingIndicatorsEnabled,
 				DesktopNotifications:    msg.DesktopNotifications,
 				ShowGlobeTab:            msg.ShowGlobeTab,
+				ShowJukeboxTab:          msg.ShowJukeboxTab,
 				RevealContentWarnings:   msg.RevealContentWarnings,
 				DebugLog:                msg.DebugLog,
 				ConfirmExit:             msg.ConfirmExit,

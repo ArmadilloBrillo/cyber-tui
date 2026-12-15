@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -77,8 +80,8 @@ func TestTabIndex_Notifs(t *testing.T) {
 func TestTabIndex_Profile(t *testing.T) {
 	a := loggedInApp()
 	a.active = screenProfile
-	if got := tabIndexOf(a); got != 8 {
-		t.Errorf("expected 8, got %d", got)
+	if got := tabIndexOf(a); got != 9 {
+		t.Errorf("expected 9, got %d", got)
 	}
 }
 
@@ -123,9 +126,9 @@ func TestNavigateTab_RightFromGuilds_GoesToTopics(t *testing.T) {
 func TestNavigateTab_CyclesAllTabsRight(t *testing.T) {
 	a := loggedInApp()
 	a.active = screenFeed
-	// visibleTabs order: feed, notifications, c-mail, circ, journal, bookmarks, guilds, topics, profile, settings, globe
+	// visibleTabs order: feed, notifications, c-mail, circ, jukebox, journal, bookmarks, guilds, topics, profile, settings, globe
 	// (search is hidden — reachable only via "g s"/"/", never by cycling; see navigateTabBy)
-	expected := []screen{screenNotifications, screenCMail, screenChatrooms, screenJournal, screenBookmarks, screenGuilds, screenTopics, screenProfile, screenSettings, screenGlobe, screenFeed}
+	expected := []screen{screenNotifications, screenCMail, screenChatrooms, screenJukebox, screenJournal, screenBookmarks, screenGuilds, screenTopics, screenProfile, screenSettings, screenGlobe, screenFeed}
 	for i, want := range expected {
 		a, _ = navigateTabBy(a, +1)
 		if a.active != want {
@@ -137,9 +140,9 @@ func TestNavigateTab_CyclesAllTabsRight(t *testing.T) {
 func TestNavigateTab_CyclesAllTabsLeft(t *testing.T) {
 	a := loggedInApp()
 	a.active = screenFeed
-	// visibleTabs order: feed, notifications, c-mail, circ, journal, bookmarks, guilds, topics, profile, settings, globe
+	// visibleTabs order: feed, notifications, c-mail, circ, jukebox, journal, bookmarks, guilds, topics, profile, settings, globe
 	// (search is hidden — reachable only via "g s"/"/", never by cycling; see navigateTabBy)
-	expected := []screen{screenGlobe, screenSettings, screenProfile, screenTopics, screenGuilds, screenBookmarks, screenJournal, screenChatrooms, screenCMail, screenNotifications, screenFeed}
+	expected := []screen{screenGlobe, screenSettings, screenProfile, screenTopics, screenGuilds, screenBookmarks, screenJournal, screenJukebox, screenChatrooms, screenCMail, screenNotifications, screenFeed}
 	for i, want := range expected {
 		a, _ = navigateTabBy(a, -1)
 		if a.active != want {
@@ -504,18 +507,18 @@ func TestHandleKeys_Leader_NotArmed_WhileInputFocused(t *testing.T) {
 	}
 }
 
-func TestHandleKeys_Leader_NumericAliasAndLeaderAgree(t *testing.T) {
-	// "1" through "9" and their equivalent "g"+mnemonic chord must land on
-	// the same screen.
-	for i, tab := range menuTabs[:9] {
+// Number keys are off (numberKeysEnabled); every tab stays reachable by its
+// "g"+mnemonic chord.
+func TestHandleKeys_NumberKeysOff_LeaderReachesEveryTab(t *testing.T) {
+	for i := range 9 {
 		num := string(rune('1' + i))
 		a := loggedInApp()
 		a.active = screenProfile
-		a2, _, _ := a.handleKeys(keyMsg(num))
-		if a2.active != tab.s {
-			t.Errorf("key %q: expected %v, got %v", num, tab.s, a2.active)
+		if a2, _, _ := a.handleKeys(keyMsg(num)); a2.active != screenProfile {
+			t.Errorf("key %q switched to %v; number keys should be off", num, a2.active)
 		}
-
+	}
+	for _, tab := range menuTabs {
 		b := loggedInApp()
 		b.active = screenProfile
 		b2, _, _ := b.handleKeys(keyMsg("g"))
@@ -1342,7 +1345,9 @@ func TestTabIndexOf_PostDetail_AnchorsOnOriginNotFeed(t *testing.T) {
 	a := openPostFrom(loggedInApp(), screenBookmarks)
 
 	got := tabIndexOf(a)
-	want := tabIndexOf(App{active: screenBookmarks})
+	b := loggedInApp()
+	b.active = screenBookmarks
+	want := tabIndexOf(b)
 	if got != want {
 		t.Errorf("tabIndexOf(PostDetail from Bookmarks) = %d, want %d (Bookmarks' own position)", got, want)
 	}
@@ -2280,6 +2285,7 @@ func TestHandleSettings_ManualToAutoRestartsFeedPoll(t *testing.T) {
 // docs/54-muted-topics.md.
 func TestHandleTopics_SetMutedTopics_AppliesAndDebouncesSave(t *testing.T) {
 	a := loggedInApp()
+	a.settingsLoaded = true
 
 	_, cmd, ok := a.handleTopics(screens.SetMutedTopicsMsg{Topics: []string{"crypto"}})
 	if !ok {
@@ -2336,6 +2342,7 @@ func (c updateSettingsFailClient) UpdateSettings(model.Settings) error {
 // the server accepted (mutedTopicsSaved) and shows an error banner.
 func TestHandleTopics_SetMutedTopics_RollsBackOnSaveFailure(t *testing.T) {
 	a := NewApp(updateSettingsFailClient{api.NewMockClient()})
+	a.settingsLoaded = true
 	a.active = screenFeed
 	// Login baseline: "news" is already muted and persisted.
 	_, _, _ = a.handleSettings(settingsLoadedMsg{settings: model.Settings{MutedTopics: []string{"news"}}})
@@ -7769,5 +7776,526 @@ func TestShowNotificationPost_NoPostID_LoadsBySlug(t *testing.T) {
 	}
 	if loaded.origin != screenNotifications {
 		t.Errorf("origin = %v, want screenNotifications", loaded.origin)
+	}
+}
+
+// --- account state (API v0.9.7) ---
+
+func blockedErr(state api.AccountState) error {
+	return &api.APIError{Code: "BANNED", Status: 403, Message: "blocked", Account: state}
+}
+
+func TestFriendlyErr_AccountStates(t *testing.T) {
+	cases := map[api.AccountState]string{
+		api.AccountBanned:          "This account is banned or disabled.",
+		api.AccountDeleted:         "This account has been deleted.",
+		api.AccountDeletionPending: "Couldn't cancel the pending account deletion. Try again, or sign in on the website.",
+	}
+	for state, want := range cases {
+		if got := friendlyErr(blockedErr(state)); got != want {
+			t.Errorf("friendlyErr(%s) = %q, want %q", state, got, want)
+		}
+	}
+}
+
+func TestLoginCmd_AccountBlocked_ShowsFriendlyText(t *testing.T) {
+	a := NewApp(api.NewMockClient())
+	a.ephemeral = true
+	msg := a.loginCmd("banned@example.com", "pw")()
+	lem, ok := msg.(screens.LoginErrMsg)
+	if !ok {
+		t.Fatalf("expected LoginErrMsg, got %T", msg)
+	}
+	if lem.Err == nil || lem.Err.Error() != "This account is banned or disabled." {
+		t.Errorf("Err = %v, want the friendly banned text", lem.Err)
+	}
+	if lem.EmailNotVerified {
+		t.Error("EmailNotVerified = true for a banned account")
+	}
+}
+
+type blockedRefreshClient struct{ *api.MockClient }
+
+func (c *blockedRefreshClient) LoginWithRefreshToken(string) (model.Tokens, error) {
+	return model.Tokens{}, blockedErr(api.AccountDeleted)
+}
+
+type blockedProfileClient struct{ *api.MockClient }
+
+func (c *blockedProfileClient) GetOwnProfile() (model.User, error) {
+	return model.User{}, blockedErr(api.AccountBanned)
+}
+
+// A blocked account at startup must not leave its refresh token saved, or
+// every launch retries it and shows the same error.
+func TestTokenLoginCmd_AccountBlocked_ClearsSavedToken(t *testing.T) {
+	clients := map[string]api.Client{
+		"refresh": &blockedRefreshClient{api.NewMockClient()},
+		"profile": &blockedProfileClient{api.NewMockClient()},
+	}
+	for name, client := range clients {
+		t.Setenv("HOME", t.TempDir())
+		if err := config.Save(config.Config{RefreshToken: "saved", Email: "me@example.com"}); err != nil {
+			t.Fatalf("config.Save: %v", err)
+		}
+		a := NewApp(client)
+		msg := a.tokenLoginCmd("saved")()
+		lem, ok := msg.(screens.LoginErrMsg)
+		if !ok {
+			t.Fatalf("%s: expected LoginErrMsg, got %T", name, msg)
+		}
+		if lem.Err == nil || lem.Err.Error() != friendlyErr(lem.Err) {
+			t.Errorf("%s: Err = %v, want friendly account text", name, lem.Err)
+		}
+		if _, isBlocked := api.AccountBlocked(lem.Err); isBlocked {
+			t.Errorf("%s: login screen got the raw API error, want friendly text", name)
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		if cfg.RefreshToken != "" {
+			t.Errorf("%s: saved refresh token = %q, want cleared", name, cfg.RefreshToken)
+		}
+		if cfg.Email != "me@example.com" {
+			t.Errorf("%s: saved email = %q, want kept for prefill", name, cfg.Email)
+		}
+	}
+}
+
+func TestHandleUnauthorized_ShowsReasonOnLoginScreen(t *testing.T) {
+	cases := map[string]struct {
+		err  error
+		want string
+	}{
+		"blocked": {blockedErr(api.AccountBanned), "This account is banned or disabled."},
+		"expired": {api.ErrUnauthorized, "session expired"},
+	}
+	for name, tc := range cases {
+		a := loggedInApp()
+		a.ephemeral = true
+		m, _ := a.Update(errMsg{tc.err})
+		got := m.(App)
+		if got.active != screenLogin {
+			t.Fatalf("%s: active = %v, want screenLogin", name, got.active)
+		}
+		if view := ansi.Strip(got.view()); !strings.Contains(view, tc.want) {
+			t.Errorf("%s: login view does not show %q", name, tc.want)
+		}
+	}
+}
+
+// Requests in flight when the session ends fail after the sign-out. They must
+// not set a notification that would show after the next login.
+func TestHandleUnauthorized_LateErrorOnLoginScreen_NoNotification(t *testing.T) {
+	a := loggedInApp()
+	a.ephemeral = true
+	m, _ := a.Update(errMsg{blockedErr(api.AccountBanned)})
+	m, _ = m.(App).Update(actionErrMsg{blockedErr(api.AccountBanned)})
+	m, _ = m.(App).Update(errMsg{api.ErrUnauthorized})
+	if got := m.(App); got.notifyText != "" {
+		t.Errorf("notifyText = %q after late errors on the login screen, want empty", got.notifyText)
+	}
+}
+
+type pollErrClient struct {
+	*api.MockClient
+	err error
+}
+
+func (c *pollErrClient) GetFeed(string) ([]model.Post, string, error) { return nil, "", c.err }
+func (c *pollErrClient) GetUnreadNotificationCount() (int, bool, error) {
+	return 0, false, c.err
+}
+
+// The background polls are the only traffic while the user is idle, so they
+// must report a session-ending error; anything else stays swallowed.
+func TestBackgroundPolls_ReportOnlySessionEndingErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"blocked", blockedErr(api.AccountBanned), true},
+		{"expired", api.ErrUnauthorized, true},
+		{"network", errors.New("network down"), false},
+	} {
+		a := NewApp(&pollErrClient{api.NewMockClient(), tc.err})
+		for cmdName, cmd := range map[string]tea.Cmd{"feed peek": a.fetchFeedPeekCmd(), "unread count": a.fetchUnreadCountCmd()} {
+			_, isActionErr := cmd().(actionErrMsg)
+			if isActionErr != tc.want {
+				t.Errorf("%s, %s: returned actionErrMsg = %v, want %v", cmdName, tc.name, isActionErr, tc.want)
+			}
+		}
+	}
+}
+
+// 403 handlers that show a specific message must leave account-state errors
+// alone so they reach the sign-out path.
+func TestForbiddenHandlers_PassAccountStateThrough(t *testing.T) {
+	blocked := blockedErr(api.AccountBanned)
+	if _, ok := editErrorMsg(blocked).(actionErrMsg); !ok {
+		t.Error("editErrorMsg swallowed an account-state error")
+	}
+	if _, ok := flagErrorMsg(blocked).(actionErrMsg); !ok {
+		t.Error("flagErrorMsg swallowed an account-state error")
+	}
+	plain := &api.APIError{Code: "FORBIDDEN", Status: 403, Message: "no"}
+	if _, ok := editErrorMsg(plain).(notifyMsg); !ok {
+		t.Error("editErrorMsg no longer handles an ordinary 403")
+	}
+}
+
+// --- settings save guard ---
+
+type updateSettingsSpyClient struct {
+	*api.MockClient
+	calls int
+}
+
+func (c *updateSettingsSpyClient) UpdateSettings(model.Settings) error {
+	c.calls++
+	return nil
+}
+
+// Before GetSettings succeeds, a.settings is all zero values. Saving it would
+// reset every account setting on the server.
+func TestSettingsSave_BeforeSettingsLoad_DoesNotPatch(t *testing.T) {
+	spy := &updateSettingsSpyClient{MockClient: api.NewMockClient()}
+	a := NewApp(spy)
+	a.ephemeral = true
+	a.active = screenSettings
+
+	m, cmd := a.Update(screens.SaveSettingsMsg{Settings: model.Settings{HideAudioInFeed: true}, RemoteChanged: true})
+	runCmd(t, cmd)
+	m, cmd = m.(App).Update(mutedTopicsFlushMsg{seq: m.(App).mutedTopicsSaveSeq})
+	runCmd(t, cmd)
+	if spy.calls != 0 {
+		t.Errorf("UpdateSettings called %d times before settings loaded, want 0", spy.calls)
+	}
+
+	m, _ = m.(App).Update(settingsLoadedMsg{settings: model.Settings{}})
+	_, cmd = m.(App).Update(mutedTopicsFlushMsg{seq: m.(App).mutedTopicsSaveSeq})
+	runCmd(t, cmd)
+	if spy.calls != 1 {
+		t.Errorf("UpdateSettings called %d times after settings loaded, want 1", spy.calls)
+	}
+}
+
+func TestHandleUnauthorized_ResetsSettingsLoaded(t *testing.T) {
+	a := loggedInApp()
+	a.ephemeral = true
+	a.settingsLoaded = true
+	m, _ := a.Update(errMsg{api.ErrUnauthorized})
+	if m.(App).settingsLoaded {
+		t.Error("settingsLoaded still true after sign-out; the next login could PATCH the old account's settings")
+	}
+}
+
+// --- hideAudioInFeed ---
+
+func hiddenAudioPost(id, content string) model.Post {
+	return model.Post{ID: id, Content: content, Attachments: []model.Attachment{{Type: "audio"}}}
+}
+
+func TestFeedLoaded_AllPostsHidden_LoadsNextPage(t *testing.T) {
+	a := loggedInApp()
+	a.feed, _ = a.feed.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	a.settings.HideAudioInFeed = true
+	a.broadcastConfig()
+
+	_, cmd := a.Update(feedLoadedMsg{posts: []model.Post{hiddenAudioPost("a1", "x"), hiddenAudioPost("a2", "y")}, cursor: "c1"})
+	if cmd == nil {
+		t.Fatal("expected a load-more cmd when the whole page is hidden")
+	}
+	if got, ok := cmd().(screens.LoadMoreFeedMsg); !ok || got.Cursor != "c1" {
+		t.Errorf("cmd() = %#v, want LoadMoreFeedMsg{Cursor: c1}", cmd())
+	}
+}
+
+func TestScanPeekedPosts_SkipsHiddenAudioPost(t *testing.T) {
+	a := loggedInApp()
+	a.desktopNotifications = true
+	a.keywordAlerts = []string{"cyberdeck"}
+	a.notifications, _ = a.notifications.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	a.settings.HideAudioInFeed = true
+	a.broadcastConfig()
+
+	m, _ := a.Update(feedLoadedMsg{posts: []model.Post{{ID: "p1", Content: "hello"}}})
+	m, _ = m.(App).Update(feedPeekMsg{posts: []model.Post{hiddenAudioPost("p2", "cyberdeck mixtape")}})
+	if n := m.(App).notifications.UnreadCount(); n != 0 {
+		t.Errorf("keyword alert fired for a post the feed hides: unread = %d, want 0", n)
+	}
+}
+
+// Settings reach screens through broadcastConfig, which drops screen cmds.
+// Turning on hideAudioInFeed over a short feed must still load the next page,
+// and must not leave the feed stuck in "loading more".
+func TestHideAudioInFeed_SettingChange_LoadsNextPage(t *testing.T) {
+	a := loggedInApp()
+	a.ephemeral = true
+	a.settingsLoaded = true
+	a.feed, _ = a.feed.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	posts := make([]model.Post, 30)
+	for i := range posts {
+		posts[i] = hiddenAudioPost(strconv.Itoa(i), "track")
+	}
+	a.feed = a.feed.SetPosts(posts, "c1") // a full screen while the setting is off
+
+	m, cmd := a.Update(settingsLoadedMsg{settings: model.Settings{HideAudioInFeed: true}})
+	if !cmdYields[screens.LoadMoreFeedMsg](cmd) {
+		t.Fatal("turning on hideAudioInFeed over a short feed did not load the next page")
+	}
+	// The next page arrives and is hidden too; the feed must keep loading,
+	// not stay stuck in "loading more".
+	_, cmd = m.(App).Update(feedPageMsg{posts: []model.Post{hiddenAudioPost("x", "y")}, cursor: "c2"})
+	if !cmdYields[screens.LoadMoreFeedMsg](cmd) {
+		t.Error("after a hidden page arrived the feed did not load the next one")
+	}
+}
+
+// cmdYields reports whether running cmd (recursing into batches, skipping
+// ticks) produces a message of type T. Also used just to run a batch's
+// quick cmds (T = struct{}).
+func cmdYields[T any](cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	select {
+	case msg := <-done:
+		if _, ok := msg.(T); ok {
+			return true
+		}
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range batch {
+				if cmdYields[T](c) {
+					return true
+				}
+			}
+		}
+	case <-time.After(100 * time.Millisecond):
+	}
+	return false
+}
+
+// --- Jukebox tab ---
+
+func TestJukeboxTab_ShownByDefault_AfterCirc(t *testing.T) {
+	a := newTestApp()
+	if !a.showJukeboxTab {
+		t.Error("NewApp should show the Jukebox tab by default")
+	}
+	for i, tab := range menuTabs {
+		if tab.s == screenChatrooms && (i+1 >= len(menuTabs) || menuTabs[i+1].s != screenJukebox || menuTabs[i+2].s != screenJournal) {
+			t.Error("Jukebox must sit between circ and journal")
+		}
+	}
+}
+
+func TestJukeboxTab_Hidden(t *testing.T) {
+	a := loggedInApp()
+	a.showJukeboxTab = false
+	for _, tab := range visibleTabs(&a) {
+		if tab.s == screenJukebox {
+			t.Error("hidden Jukebox tab is still in visibleTabs")
+		}
+	}
+	a2, _, _ := a.handleKeys(keyMsg("g"))
+	if a3, _, _ := a2.handleKeys(keyMsg("k")); a3.active == screenJukebox {
+		t.Error("'g k' opened the hidden Jukebox tab")
+	}
+	for _, r := range leaderRows(a, func(k, d string) string { return k + " " + d }) {
+		if strings.Contains(r, "jukebox") {
+			t.Error("help legend lists the hidden Jukebox tab")
+		}
+	}
+}
+
+func TestJukeboxTab_SettingPersists(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if err := config.Save(config.Config{}); err != nil {
+		t.Fatalf("config.Save: %v", err)
+	}
+	a := loggedInApp()
+	a.settingsLoaded = true
+	m, cmd := a.Update(screens.SaveSettingsMsg{Settings: a.settings, Prefs: screens.LocalPrefs{ShowJukeboxTab: false, ShowGlobeTab: true}})
+	m, cmd = m.(App).Update(cmd())
+	cmdYields[struct{}](cmd) // runs the config save; the notify timer is skipped
+	if m.(App).showJukeboxTab {
+		t.Error("showJukeboxTab still true after saving it off")
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if !cfg.HideJukeboxTab {
+		t.Error("config HideJukeboxTab not saved")
+	}
+}
+
+type jukeboxSpyClient struct {
+	*api.MockClient
+	genres []string
+}
+
+func (c *jukeboxSpyClient) GetJukebox(genre, cursor string) ([]model.Post, string, error) {
+	c.genres = append(c.genres, genre)
+	return []model.Post{hiddenAudioPost("j-"+genre, "track")}, "", nil
+}
+
+func TestJukebox_GenreFilterFlow(t *testing.T) {
+	spy := &jukeboxSpyClient{MockClient: api.NewMockClient()}
+	a := NewApp(spy)
+	a.active = screenFeed
+	a.ephemeral = true
+	m, _ := a.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+
+	// g k opens the tab and loads the first page (all genres).
+	m, _ = m.(App).Update(keyMsg("g"))
+	m, cmd := m.(App).Update(keyMsg("k"))
+	if m.(App).active != screenJukebox {
+		t.Fatalf("active = %v, want screenJukebox", m.(App).active)
+	}
+	m, _ = m.(App).Update(cmd())
+
+	// f opens the genre prompt; typed letters go to the prompt, not to global keys.
+	m, cmd = m.(App).Update(keyMsg("f"))
+	m, _ = m.(App).Update(cmd())
+	if !m.(App).genrePromptOpen {
+		t.Fatal("f did not open the genre prompt")
+	}
+	for _, r := range "techno" {
+		m, _ = m.(App).Update(keyMsg(string(r)))
+	}
+	if m.(App).themePickerOpen {
+		t.Error("typing 't' in the genre prompt opened the theme picker")
+	}
+	m, cmd = m.(App).Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.(App).genrePromptOpen {
+		t.Error("enter did not close the genre prompt")
+	}
+	m, _ = m.(App).Update(cmd())
+
+	if want := []string{"", "techno"}; !slices.Equal(spy.genres, want) {
+		t.Errorf("GetJukebox genres = %q, want %q", spy.genres, want)
+	}
+	if view := ansi.Strip(m.(App).jukebox.View()); !strings.Contains(view, "genre: techno") {
+		t.Errorf("jukebox view does not show the active genre:\n%s", view)
+	}
+}
+
+// --- Jukebox cover placeholders ---
+
+func jukeboxCoverSlot(url string) screens.InlineImageSlot {
+	return screens.InlineImageSlot{URL: url, MaxCols: 22, MaxRows: 6, Key: "jukebox:p1:0", Cover: true}
+}
+
+func TestFetchInlineImageCmd_CoverPlaceholders(t *testing.T) {
+	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer gone.Close()
+	down := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	down.Close()
+
+	a := loggedInApp()
+	a.graphicsProtocol = imgview.ProtocolKitty
+
+	msg := a.fetchInlineImageCmd(jukeboxCoverSlot(gone.URL), "k", 1, nil)().(inlineImageFetchedMsg)
+	if msg.encoded == "" || msg.err != nil {
+		t.Errorf("404: encoded=%d bytes err=%v, want the struck note and no error (no retry)", len(msg.encoded), msg.err)
+	}
+	struck := msg.encoded
+
+	msg = a.fetchInlineImageCmd(jukeboxCoverSlot(down.URL), "k", 1, nil)().(inlineImageFetchedMsg)
+	if msg.encoded == "" || msg.err == nil {
+		t.Errorf("network error: encoded=%d bytes err=%v, want the plain note and the error (retry)", len(msg.encoded), msg.err)
+	}
+	if msg.encoded == struck {
+		t.Error("network error drew the struck note")
+	}
+
+	plain := jukeboxCoverSlot(gone.URL)
+	plain.Cover = false
+	msg = a.fetchInlineImageCmd(plain, "k", 1, nil)().(inlineImageFetchedMsg)
+	if msg.encoded != "" || msg.err == nil {
+		t.Errorf("other screens: encoded=%d bytes err=%v, want no placeholder", len(msg.encoded), msg.err)
+	}
+}
+
+func jukeboxAppWithOneCover(t *testing.T) (App, string) {
+	t.Helper()
+	a := loggedInApp()
+	a.width, a.height = 80, 40
+	a.inlineImages = true
+	a.graphicsProtocol = imgview.ProtocolKitty
+	a.active = screenJukebox
+	a.jukebox, _ = a.jukebox.Update(tea.WindowSizeMsg{Width: 80, Height: 40})
+	a.jukebox, _ = a.jukebox.Update(screens.SharedConfigMsg{InlineImagesEnabled: true})
+	a.jukebox = a.jukebox.SetPosts("", []model.Post{{ID: "p1", AuthorUsername: "hal",
+		Attachments: []model.Attachment{{Type: "audio", Src: "https://youtu.be/dQw4w9WgXcQ", Title: "Song"}}}}, "")
+	slots := a.jukebox.VisibleInlineImages()
+	if len(slots) != 1 {
+		t.Fatalf("setup: expected 1 visible cover, got %d", len(slots))
+	}
+	return a, inlineImageCacheKey(slots[0], a.graphicsProtocol, nil)
+}
+
+// A 404 placeholder is final; a network-error placeholder is shown but the
+// real cover is retried after the cooldown.
+func TestJukeboxCover_PlaceholderRetry(t *testing.T) {
+	a, key := jukeboxAppWithOneCover(t)
+	a.syncInlineImages()
+	_, _, _ = a.handleInlineImageFetched(inlineImageFetchedMsg{key: key, encoded: "struck"})
+	lapseCooldownAndSync(t, &a, key)
+	if a.inlineImageFetching[key] {
+		t.Error("a 404 placeholder was refetched")
+	}
+	if a.inlineImageCache[key] != "struck" {
+		t.Error("the 404 placeholder was not cached")
+	}
+
+	a, key = jukeboxAppWithOneCover(t)
+	a.syncInlineImages()
+	_, _, _ = a.handleInlineImageFetched(inlineImageFetchedMsg{key: key, encoded: "note", err: errors.New("offline")})
+	if a.inlineImageCache[key] != "note" {
+		t.Error("the network-error placeholder was not cached")
+	}
+	a.syncInlineImages()
+	if a.inlineImageFetching[key] {
+		t.Error("refetched within the cooldown")
+	}
+	lapseCooldownAndSync(t, &a, key)
+	if !a.inlineImageFetching[key] {
+		t.Error("the real cover was not retried after the cooldown")
+	}
+	_, _, _ = a.handleInlineImageFetched(inlineImageFetchedMsg{key: key, encoded: "cover"})
+	if a.inlineImageCache[key] != "cover" {
+		t.Error("the real cover did not replace the placeholder")
+	}
+}
+
+// lapseCooldownAndSync backdates any failure for key past the cooldown and
+// runs a sync.
+func lapseCooldownAndSync(t *testing.T, a *App, key string) {
+	t.Helper()
+	if _, failed := a.inlineImageFailedAt[key]; failed {
+		a.inlineImageFailedAt[key] = time.Now().Add(-inlineImageFailureCooldown - time.Second)
+	}
+	a.syncInlineImages()
+}
+
+// Tests run without a terminal, so the cell pixel size is unknown here.
+func TestImageSizeUncertain_OnlySixelWithoutCellSize(t *testing.T) {
+	a := loggedInApp()
+	a.graphicsProtocol = imgview.ProtocolKitty
+	if a.imageSizeUncertain() {
+		t.Error("Kitty fits images in cells; size is never uncertain")
+	}
+	a.graphicsProtocol = imgview.ProtocolSixel
+	if !a.imageSizeUncertain() {
+		t.Error("Sixel without a reported cell size should be uncertain")
 	}
 }

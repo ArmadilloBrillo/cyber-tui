@@ -1,4 +1,4 @@
-# ᑕ¥βєяรקค¢є API v0.9.5
+# ᑕ¥βєяรקค¢є API v0.9.7
 
 ## Access
 
@@ -54,6 +54,14 @@ Returns:
 - `rtdbToken` -- optional: a Firebase custom token for SDK-based RTDB access (`signInWithCustomToken`)
 - `rtdbUrl` -- the Realtime Database endpoint for direct real-time reads (just a URL, not a secret); see [Reading in real time](#reading-in-real-time)
 
+Errors besides wrong credentials:
+
+- `403 BANNED` -- the account is banned or disabled
+- `403 FORBIDDEN`, `Account is deleted` -- the account was deleted
+- `403 FORBIDDEN`, `Account is scheduled for deletion. Sign in again to keep it.` -- the deletion could not be cancelled; try again or sign in on the website
+
+Logging in during the 30-day grace period after a deletion request cancels the deletion, as signing in on the website does.
+
 ### Refresh Token
 
 ```
@@ -65,6 +73,8 @@ POST /v1/auth/refresh
 ```
 
 Returns `{ idToken, rtdbToken, rtdbUrl }`.
+
+Returns the same `403` errors as login when the account is banned, deleted or scheduled for deletion. Every authenticated endpoint returns them too.
 
 ### Resend Verification Email
 
@@ -119,6 +129,8 @@ GET /v1/posts?limit=20&cursor=<postId>
 Query params:
 - `limit` -- 1-50, default 20
 - `cursor` -- entry ID to start after (for pagination)
+- `audio` -- `1` returns only entries with an audio attachment (the jukebox)
+- `genre` -- only entries with an audio attachment in this genre, e.g. `ambient` or `hip-hop`. Implies `audio=1`. Case is ignored and spaces count as hyphens
 
 To list a specific user's entries, use `GET /v1/users/:username/posts` instead.
 

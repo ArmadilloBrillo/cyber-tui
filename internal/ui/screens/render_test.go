@@ -868,14 +868,14 @@ func TestFeedRenderPost_CacheInvalidatesOnEditedAtOnlyChange(t *testing.T) {
 func TestRenderPost_ShowsEditedMarkerWhenEditedAtSet(t *testing.T) {
 	base := model.Post{ID: "p1", AuthorUsername: "alice", Content: "hello"}
 
-	unedited, _ := RenderPost(base, false, false, false, 80, time.UTC, "datetime", postMaxBodyLines, false, false)
+	unedited, _ := RenderPost(base, false, false, false, 80, time.UTC, "datetime", postMaxBodyLines, false, false, false)
 	if strings.Contains(unedited, "(edited)") {
 		t.Errorf("expected no (edited) marker for a never-edited post, got: %q", unedited)
 	}
 
 	edited := base
 	edited.EditedAt = time.Now()
-	got, _ := RenderPost(edited, false, false, false, 80, time.UTC, "datetime", postMaxBodyLines, false, false)
+	got, _ := RenderPost(edited, false, false, false, 80, time.UTC, "datetime", postMaxBodyLines, false, false, false)
 	if !strings.Contains(ansi.Strip(got), "(edited)") {
 		t.Errorf("expected (edited) marker for an edited post, got: %q", got)
 	}
@@ -1190,7 +1190,7 @@ func TestRenderPost_ContentWarningGatesTitleBodyAttachments(t *testing.T) {
 		Attachments:    []model.Attachment{{Type: "audio", Origin: "youtube", Src: "https://youtu.be/x", Artist: "band", Title: "song"}},
 	}
 
-	gated, slots := RenderPost(p, false, false, false, 80, time.UTC, "datetime", postMaxBodyLines, true, false)
+	gated, slots := RenderPost(p, false, false, false, 80, time.UTC, "datetime", postMaxBodyLines, true, false, false)
 	plain := ansi.Strip(gated)
 	if !strings.Contains(plain, "CW: spoilers") {
 		t.Errorf("gated card missing CW label: %q", plain)
@@ -1204,7 +1204,7 @@ func TestRenderPost_ContentWarningGatesTitleBodyAttachments(t *testing.T) {
 		t.Errorf("gated card returned image slots: %+v", slots)
 	}
 
-	revealed, _ := RenderPost(p, false, false, false, 80, time.UTC, "datetime", postMaxBodyLines, true, true)
+	revealed, _ := RenderPost(p, false, false, false, 80, time.UTC, "datetime", postMaxBodyLines, true, false, true)
 	plain = ansi.Strip(revealed)
 	for _, want := range []string{"CW: spoilers", "Episode 4", "the twist is"} {
 		if !strings.Contains(plain, want) {

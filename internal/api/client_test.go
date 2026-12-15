@@ -4438,3 +4438,209 @@ func TestHTTPCreatePost_SendsRepliesDisabled(t *testing.T) {
 		t.Error("returned post.RepliesDisabled = false, want true")
 	}
 }
+
+// --- account state (API v0.9.7) ---
+
+const (
+	msgAccountDeleted  = "Account is deleted"
+	msgDeletionPending = "Account is scheduled for deletion. Sign in again to keep it."
+)
+
+func TestAccountBlocked_Login(t *testing.T) {
+	cases := []struct {
+		code, msg string
+		want      api.AccountState
+	}{
+		{"BANNED", "Account banned", api.AccountBanned},
+		{"FORBIDDEN", msgAccountDeleted, api.AccountDeleted},
+		{"FORBIDDEN", msgDeletionPending, api.AccountDeletionPending},
+	}
+	for _, tc := range cases {
+		c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			writeErr(w, 403, tc.code, tc.msg)
+		}))
+		_, err := c.Login("u@example.com", "pw")
+		state, ok := api.AccountBlocked(err)
+		if !ok || state != tc.want {
+			t.Errorf("%s %q: AccountBlocked = %q, %v; want %q, true", tc.code, tc.msg, state, ok, tc.want)
+		}
+		if !errors.Is(err, api.ErrUnauthorized) {
+			t.Errorf("%s %q: errors.Is(err, ErrUnauthorized) = false, want true", tc.code, tc.msg)
+		}
+	}
+}
+
+func TestAccountBlocked_OrdinaryForbidden(t *testing.T) {
+	refreshCalls := 0
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/auth/refresh" {
+			refreshCalls++
+		}
+		writeErr(w, 403, "FORBIDDEN", "You can only edit your own posts")
+	}))
+	_, _, err := c.GetFeed("")
+	if _, ok := api.AccountBlocked(err); ok {
+		t.Error("ordinary FORBIDDEN reported as account-blocked")
+	}
+	if errors.Is(err, api.ErrUnauthorized) {
+		t.Error("ordinary FORBIDDEN matches ErrUnauthorized")
+	}
+	if refreshCalls != 0 {
+		t.Errorf("refresh called %d times for an ordinary FORBIDDEN, want 0", refreshCalls)
+	}
+}
+
+func TestAccountBlocked_BannedMidSession(t *testing.T) {
+	refreshCalls := 0
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/auth/refresh" {
+			refreshCalls++
+		}
+		writeErr(w, 403, "BANNED", "Account banned")
+	}))
+	_, _, err := c.GetFeed("")
+	if state, ok := api.AccountBlocked(err); !ok || state != api.AccountBanned {
+		t.Errorf("AccountBlocked = %q, %v; want banned, true", state, ok)
+	}
+	if refreshCalls != 0 {
+		t.Errorf("refresh called %d times for BANNED, want 0", refreshCalls)
+	}
+}
+
+func TestAccountBlocked_StartupRefresh(t *testing.T) {
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeErr(w, 403, "BANNED", "Account banned")
+	}))
+	_, err := c.LoginWithRefreshToken("saved")
+	if state, ok := api.AccountBlocked(err); !ok || state != api.AccountBanned {
+		t.Errorf("AccountBlocked = %q, %v; want banned, true", state, ok)
+	}
+}
+
+// An expired idToken turns the first request into a 401; the refresh it
+// triggers is what reports the account state, and that must not be replaced
+// by a plain ErrUnauthorized.
+func TestAccountBlocked_ExpiredTokenThenBlockedRefresh(t *testing.T) {
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/auth/refresh" {
+			writeErr(w, 403, "FORBIDDEN", msgAccountDeleted)
+			return
+		}
+		writeErr(w, 401, "UNAUTHORIZED", "token expired")
+	}))
+	_, _, err := c.GetFeed("")
+	if state, ok := api.AccountBlocked(err); !ok || state != api.AccountDeleted {
+		t.Errorf("AccountBlocked = %q, %v; want deleted, true", state, ok)
+	}
+}
+
+// "Account is deleted" from a regular endpoint can be about someone else's
+// account. Only a refresh that fails the same way makes it the caller's own.
+func TestAccountBlocked_DeletedTargetAccount(t *testing.T) {
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/auth/refresh" {
+			writeOK(t, w, map[string]string{"idToken": "new", "rtdbToken": "rtdb"})
+			return
+		}
+		writeErr(w, 403, "FORBIDDEN", msgAccountDeleted)
+	}))
+	_, _, err := c.GetFeed("")
+	if _, ok := api.AccountBlocked(err); ok {
+		t.Error("another account's deletion reported as the caller's own")
+	}
+	if errors.Is(err, api.ErrUnauthorized) {
+		t.Error("another account's deletion matches ErrUnauthorized")
+	}
+	apiErr, ok := asAPIError(err)
+	if !ok || apiErr.Status != 403 || apiErr.Message != msgAccountDeleted {
+		t.Errorf("err = %v, want the original 403 FORBIDDEN", err)
+	}
+}
+
+func TestAccountBlocked_DeletedConfirmedByRefresh(t *testing.T) {
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeErr(w, 403, "FORBIDDEN", msgAccountDeleted)
+	}))
+	_, _, err := c.GetFeed("")
+	if state, ok := api.AccountBlocked(err); !ok || state != api.AccountDeleted {
+		t.Errorf("AccountBlocked = %q, %v; want deleted, true", state, ok)
+	}
+}
+
+// The TUI reads hideAudioInFeed and sends back what it read, so a save from
+// the TUI never resets the value set on the website.
+func TestHTTPSettings_HideAudioInFeed_RoundTrips(t *testing.T) {
+	var gotBody map[string]any
+	c := newClient(t, loginHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PATCH" {
+			json.NewDecoder(r.Body).Decode(&gotBody)
+			writeOK(t, w, map[string]any{})
+			return
+		}
+		writeOK(t, w, map[string]any{"hideAudioInFeed": true})
+	})))
+	c.Login("u@example.com", "pass")
+
+	settings, err := c.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	if !settings.HideAudioInFeed {
+		t.Fatal("HideAudioInFeed should parse as true from the response")
+	}
+	if err := c.UpdateSettings(settings); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	if gotBody["hideAudioInFeed"] != true {
+		t.Errorf("PATCH body hideAudioInFeed = %v, want true sent back untouched", gotBody["hideAudioInFeed"])
+	}
+}
+
+func TestHTTPGetJukebox_Query(t *testing.T) {
+	cases := []struct {
+		genre, cursor string
+		want          string
+	}{
+		{"", "", "audio=1&limit=20"},
+		{"  ambient ", "", "genre=ambient&limit=20"},
+		{"R&B", "c1", "cursor=c1&genre=R%26B&limit=20"},
+	}
+	for _, tc := range cases {
+		var gotQuery string
+		c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotQuery = r.URL.Query().Encode()
+			if r.URL.Path != "/v1/posts" {
+				t.Errorf("path = %s, want /v1/posts", r.URL.Path)
+			}
+			writeOKWithCursor(t, w, []any{}, "")
+		}))
+		if _, _, err := c.GetJukebox(tc.genre, tc.cursor); err != nil {
+			t.Fatalf("GetJukebox(%q, %q): %v", tc.genre, tc.cursor, err)
+		}
+		if gotQuery != tc.want {
+			t.Errorf("GetJukebox(%q, %q) query = %q, want %q", tc.genre, tc.cursor, gotQuery, tc.want)
+		}
+	}
+}
+
+func TestHTTPGetJukebox_DecodesCover(t *testing.T) {
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeOKWithCursor(t, w, []any{map[string]any{
+			"id": "p1",
+			"attachments": []any{map[string]any{
+				"type": "audio", "src": "https://latex.gg/share/x.mp3", "origin": "latex",
+				"cover": "https://bunker.cyberspace.online/c.webp",
+			}},
+		}}, "")
+	}))
+	posts, _, err := c.GetJukebox("", "")
+	if err != nil {
+		t.Fatalf("GetJukebox: %v", err)
+	}
+	if len(posts) != 1 || len(posts[0].Attachments) != 1 {
+		t.Fatalf("posts = %#v, want one post with one attachment", posts)
+	}
+	if got := posts[0].Attachments[0].Cover; got != "https://bunker.cyberspace.online/c.webp" {
+		t.Errorf("Cover = %q, want the bunker URL", got)
+	}
+}

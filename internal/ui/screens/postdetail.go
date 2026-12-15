@@ -128,16 +128,19 @@ type PostDetailModel struct {
 	// != "browser" AND not an ephemeral SSH session). postImages/replyImages
 	// are only ever populated when this is true.
 	inlineImagesEnabled bool
-	revealCW            bool              // SharedConfigMsg.RevealContentWarnings
-	postImages          []postImageSlot   // every eligible image in the post; set by buildContent
-	replyImages         [][]postImageSlot // parallel to flatTree/replyOffsets — one slice per reply; set by buildContent
-	selectedReply       int
-	viewport            viewport.Model
-	width               int
-	height              int
-	ready               bool
-	loading             bool
-	err                 error
+	// imageSizeUncertain mirrors SharedConfigMsg.ImageSizeUncertain: track
+	// blocks then show a text-art note instead of a cover.
+	imageSizeUncertain bool
+	revealCW           bool              // SharedConfigMsg.RevealContentWarnings
+	postImages         []postImageSlot   // every eligible image in the post; set by buildContent
+	replyImages        [][]postImageSlot // parallel to flatTree/replyOffsets — one slice per reply; set by buildContent
+	selectedReply      int
+	viewport           viewport.Model
+	width              int
+	height             int
+	ready              bool
+	loading            bool
+	err                error
 
 	compose              ComposeModel
 	replyPostID          string            // postID set when compose opens
@@ -706,8 +709,9 @@ func (m PostDetailModel) Update(msg tea.Msg) (PostDetailModel, tea.Cmd) {
 		m.compose = m.compose.SetHardBreakKey(msg.HardBreakKey)
 		m.editPanel = m.editPanel.SetHardBreakKey(msg.HardBreakKey)
 		m.timeDisplayFormat = msg.Settings.TimeDisplayFormat
-		imagesChanged := msg.InlineImagesEnabled != m.inlineImagesEnabled
+		imagesChanged := msg.InlineImagesEnabled != m.inlineImagesEnabled || msg.ImageSizeUncertain != m.imageSizeUncertain
 		m.inlineImagesEnabled = msg.InlineImagesEnabled
+		m.imageSizeUncertain = msg.ImageSizeUncertain
 		m.revealCW = msg.RevealContentWarnings
 		m = m.SetRelaxed(msg.Relaxed)
 		m = m.SetLocation(msg.Loc)
@@ -1218,10 +1222,9 @@ func (m PostDetailModel) renderFullPost(selected bool) (string, []postImageSlot)
 	if gated {
 		body = cwHiddenBar("enter to reveal", innerWidth)
 	} else {
-		body, imgSlots = m.renderBodyWithInlineImage(m.post.Content, innerWidth, 1+lipgloss.Height(lipgloss.JoinVertical(lipgloss.Left, rows...)))
-		if att := renderAttachments(m.post.Attachments); att != "" {
-			body = body + "\n" + att
-		}
+		lineBase := 1 + lipgloss.Height(lipgloss.JoinVertical(lipgloss.Left, rows...))
+		body, imgSlots = m.renderBodyWithInlineImage(m.post.Content, innerWidth, lineBase)
+		body, imgSlots = appendAttachments(body, imgSlots, lineBase, m.post.Attachments, innerWidth, coverModeFor(m.inlineImagesEnabled, m.imageSizeUncertain))
 		if m.post.Event != nil && innerWidth > 0 {
 			body = body + "\n\n" + m.renderEventBox(innerWidth, timeNow())
 		}
@@ -1383,9 +1386,7 @@ func (m PostDetailModel) renderReply(node replyNode, selected bool) (string, []p
 	// lineBase: 1 border-top row + 1 header row (header is always a single
 	// JoinHorizontal line here, unlike the full post's optional badges/title).
 	body, imgSlots := m.renderBodyWithInlineImage(node.Reply.Content, innerWidth, 2)
-	if att := renderAttachments(node.Reply.Attachments); att != "" {
-		body = body + "\n" + att
-	}
+	body, imgSlots = appendAttachments(body, imgSlots, 2, node.Reply.Attachments, innerWidth, coverModeFor(m.inlineImagesEnabled, m.imageSizeUncertain))
 
 	boxStyle := theme.Border
 	if selected {
@@ -1481,17 +1482,9 @@ func (m PostDetailModel) VisibleInlineImages() []InlineImageSlot {
 
 	var slots []InlineImageSlot
 	for i, img := range m.postImages {
-		if img.Line < top || img.Line+inlineImageMaxRows > bottom {
-			continue
+		if s, ok := visibleSlot(img, i, img.Line, top, bottom, 0, m.width, "post:"+m.post.ID); ok {
+			slots = append(slots, s)
 		}
-		slots = append(slots, InlineImageSlot{
-			URL:       img.URL,
-			Row:       img.Line - top,
-			ColIndent: 2,
-			MaxCols:   m.width - 4,
-			MaxRows:   inlineImageEncodeMaxRows,
-			Key:       fmt.Sprintf("post:%s:%d", m.post.ID, i),
-		})
 	}
 	for i, node := range m.flatTree {
 		if i >= len(m.replyImages) {
@@ -1499,18 +1492,9 @@ func (m PostDetailModel) VisibleInlineImages() []InlineImageSlot {
 		}
 		indentW := node.Depth * 3
 		for j, img := range m.replyImages[i] {
-			abs := m.replyOffsets[i] + img.Line
-			if abs < top || abs+inlineImageMaxRows > bottom {
-				continue
+			if s, ok := visibleSlot(img, j, m.replyOffsets[i]+img.Line, top, bottom, indentW, m.width, "reply:"+node.Reply.ID); ok {
+				slots = append(slots, s)
 			}
-			slots = append(slots, InlineImageSlot{
-				URL:       img.URL,
-				Row:       abs - top,
-				ColIndent: 2 + indentW,
-				MaxCols:   m.width - 4 - indentW,
-				MaxRows:   inlineImageEncodeMaxRows,
-				Key:       fmt.Sprintf("reply:%s:%d", node.Reply.ID, j),
-			})
 		}
 	}
 	return slots
