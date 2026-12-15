@@ -526,3 +526,55 @@ func TestFail_PlayResetsCount(t *testing.T) {
 		t.Errorf("active %v track %q; want playing y after a fresh P", s.Active, s.Track.Title)
 	}
 }
+
+func (f *fakeMPV) commands() [][]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([][]any(nil), f.cmds...)
+}
+
+// unpausedBeforeLoad reports whether "set_property pause false" was sent
+// right before the n-th loadfile (1-based).
+func unpausedBeforeLoad(f *fakeMPV, n int) bool {
+	cmds := f.commands()
+	seen := 0
+	for i, c := range cmds {
+		if c[0] != "loadfile" {
+			continue
+		}
+		if seen++; seen == n {
+			if i == 0 {
+				return false
+			}
+			prev := cmds[i-1]
+			return prev[0] == "set_property" && prev[1] == "pause" && prev[2] == false
+		}
+	}
+	return false
+}
+
+func TestLoad_UnpausesForANewTrack(t *testing.T) {
+	f, start := newFake(t)
+	p := player.NewWithStart(start)
+	defer p.Close()
+	p.Play([]player.Track{yt("a"), yt("b"), yt("c")}, 0)
+	waitLoads(t, f, 1)
+	f.event(`{"event":"property-change","id":3,"name":"pause","data":true}`)
+	waitFor(t, "paused", func() bool { return p.State().Paused })
+
+	p.Play([]player.Track{yt("x")}, 0)
+	waitLoads(t, f, 2)
+	p.Next()
+	p.Play([]player.Track{yt("y"), yt("z")}, 0)
+	waitLoads(t, f, 3)
+	p.Next()
+	waitLoads(t, f, 4)
+	for n := 1; n <= 4; n++ {
+		if !unpausedBeforeLoad(f, n) {
+			t.Errorf("loadfile %d not preceded by unpause", n)
+		}
+	}
+	if p.State().Paused {
+		t.Error("state still paused after a new track")
+	}
+}

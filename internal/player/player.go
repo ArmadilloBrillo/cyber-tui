@@ -270,6 +270,8 @@ func (p *Player) load(i int) {
 	p.ytdlErr = ""
 	p.retried = false
 	p.noYtdl = false
+	// mpv keeps pause across files: a new track must play.
+	p.send("", "set_property", "pause", false)
 	p.pending++
 	p.send("loadfile", "loadfile", p.queue[i].URL, "replace")
 	p.notify()
