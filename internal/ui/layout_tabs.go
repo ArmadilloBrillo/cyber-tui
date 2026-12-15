@@ -205,7 +205,7 @@ func (l TabsLayout) renderSeparatorRow(a *App) string {
 			return label
 		}
 	}
-	bar := renderNowPlaying(a.playerState, avail)
+	bar := renderNowPlaying(a.playerState, a.queueGenre, avail)
 	start := (a.width - lipgloss.Width(bar)) / 2
 	if lw > 0 {
 		start = max(start, lw+gap)

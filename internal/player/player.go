@@ -163,6 +163,24 @@ func (p *Player) Play(tracks []Track, start int) error {
 	return nil
 }
 
+// Append adds the allowed tracks to the end of the queue while a track is
+// current. It signals a change even when nothing was added, so the caller
+// can fetch further when a whole page was filtered out.
+func (p *Player) Append(tracks []Track) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.state.Active {
+		return
+	}
+	for _, t := range tracks {
+		if Allowed(t) {
+			p.queue = append(p.queue, t)
+		}
+	}
+	p.state.Count = len(p.queue)
+	p.notify()
+}
+
 // TogglePause pauses or resumes the current track.
 func (p *Player) TogglePause() {
 	p.mu.Lock()

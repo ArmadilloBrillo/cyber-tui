@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/ragnar/cyber-tui/internal/api"
 	"github.com/ragnar/cyber-tui/internal/model"
 	"github.com/ragnar/cyber-tui/internal/player"
+	"github.com/ragnar/cyber-tui/internal/ui/theme"
 )
 
 type fakePlayer struct {
@@ -28,6 +30,10 @@ func (f *fakePlayer) Play(tracks []player.Track, start int) error {
 	f.calls = append(f.calls, "play")
 	f.tracks, f.start = tracks, start
 	return f.playErr
+}
+func (f *fakePlayer) Append(tracks []player.Track) {
+	f.calls = append(f.calls, "append")
+	f.tracks = append(f.tracks, tracks...)
 }
 func (f *fakePlayer) TogglePause() { f.calls = append(f.calls, "pause") }
 func (f *fakePlayer) Next()        { f.calls = append(f.calls, "next") }
@@ -204,7 +210,7 @@ func TestSeparatorRow_BarOnlyWhilePlaying(t *testing.T) {
 	a.active = screenJukebox
 	a.playerState = player.State{Active: true, Track: player.Track{Title: "One"}, Volume: 100}
 	got := ansi.Strip((TabsLayout{}).renderSeparatorRow(&a))
-	bar := ansi.Strip(renderNowPlaying(a.playerState, 80))
+	bar := ansi.Strip(renderNowPlaying(a.playerState, "", 80))
 	if want := strings.Repeat(" ", (80-lipgloss.Width(bar))/2) + bar; got != want {
 		t.Errorf("row = %q, want the bar centred %q", got, want)
 	}
@@ -243,13 +249,13 @@ func TestRenderNowPlaying_Widths(t *testing.T) {
 		width      int
 		has, hasnt []string
 	}{
-		{88, []string{"⏮  ⏸  ⏭   Merry Christmas", "· Ramones", "1:12 / 3:05", "vol 60"}, nil},
-		{87, []string{"1:12 / 3:05"}, []string{"vol 60"}},
-		{78, []string{"· Ramones"}, []string{"1:12", "vol"}},
+		{90, []string{" ⏮  ⏸  ⏭   Merry Christmas", "· Ramones", "1:12 / 3:05", "vol 60 "}, nil},
+		{89, []string{"1:12 / 3:05"}, []string{"vol 60"}},
+		{80, []string{"· Ramones"}, []string{"1:12", "vol"}},
 		{40, []string{"⏮  ⏸  ⏭   Merry", "…"}, []string{"Ramones", "1:12", "vol"}},
 	}
 	for _, c := range cases {
-		got := ansi.Strip(renderNowPlaying(s, c.width))
+		got := ansi.Strip(renderNowPlaying(s, "", c.width))
 		if w := lipgloss.Width(got); w > c.width || strings.Contains(got, "\n") {
 			t.Errorf("width %d: rendered %d cols or wrapped: %q", c.width, w, got)
 		}
@@ -268,13 +274,13 @@ func TestRenderNowPlaying_Widths(t *testing.T) {
 
 func TestRenderNowPlaying_States(t *testing.T) {
 	base := player.Track{Title: "T"}
-	if got := ansi.Strip(renderNowPlaying(player.State{Active: true, Loading: true, Duration: 10, Track: base}, 80)); !strings.HasPrefix(got, "⏮  ⏸  ⏭   loading… T") || strings.Contains(got, "0:10") {
+	if got := ansi.Strip(renderNowPlaying(player.State{Active: true, Loading: true, Duration: 10, Track: base}, "", 80)); !strings.HasPrefix(got, " ⏮  ⏸  ⏭   loading… T") || strings.Contains(got, "0:10") {
 		t.Errorf("loading: %q", got)
 	}
-	if got := ansi.Strip(renderNowPlaying(player.State{Active: true, Paused: true, Track: base}, 80)); !strings.HasPrefix(got, "⏮  ▶  ⏭   T") {
+	if got := ansi.Strip(renderNowPlaying(player.State{Active: true, Paused: true, Track: base}, "", 80)); !strings.HasPrefix(got, " ⏮  ▶  ⏭   T") {
 		t.Errorf("paused: %q", got)
 	}
-	if got := ansi.Strip(renderNowPlaying(player.State{Active: true}, 80)); !strings.HasPrefix(got, "⏮  ⏸  ⏭   untitled") {
+	if got := ansi.Strip(renderNowPlaying(player.State{Active: true}, "", 80)); !strings.HasPrefix(got, " ⏮  ⏸  ⏭   untitled") {
 		t.Errorf("untitled: %q", got)
 	}
 }
@@ -285,5 +291,173 @@ func TestClock(t *testing.T) {
 		if got := clock(in); got != want {
 			t.Errorf("clock(%v) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func genreJukeboxApp(genre, cursor string) (App, *fakePlayer) {
+	a, f := appWithPlayer()
+	a.active = screenJukebox
+	a.jukebox, _ = a.jukebox.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	a.jukebox = a.jukebox.SetFetching(genre)
+	a.jukebox = a.jukebox.SetPosts(genre, []model.Post{
+		{ID: "1", Attachments: []model.Attachment{{Type: "audio", Origin: "youtube", Src: "https://youtu.be/aaaaaaaaaaa", Title: "One"}}},
+	}, cursor)
+	return a, f
+}
+
+func TestPlayKey_TakesGenreAndCursorFromJukebox(t *testing.T) {
+	a, _ := genreJukeboxApp("rnb", "c2")
+	a2, _ := press(&a, keyMsg("P"))
+	if a2.queueGenre != "rnb" || a2.queueCursor != "c2" || a2.queueGen != 1 {
+		t.Errorf("queue = genre %q cursor %q gen %d; want rnb, c2, 1", a2.queueGenre, a2.queueCursor, a2.queueGen)
+	}
+	a2.queueLoading = true
+	a3, _ := press(a2, keyMsg("P"))
+	if a3.queueGen != 2 || a3.queueLoading {
+		t.Errorf("second P: gen %d loading %v; want 2, false", a3.queueGen, a3.queueLoading)
+	}
+}
+
+func TestPlayKey_LastPageHasNoCursor(t *testing.T) {
+	a, _ := genreJukeboxApp("", "")
+	a2, _ := press(&a, keyMsg("P"))
+	if a2.queueCursor != "" {
+		t.Errorf("cursor %q, want none", a2.queueCursor)
+	}
+}
+
+func TestQueueFetch_OnlyNearTheEnd(t *testing.T) {
+	cases := []struct {
+		index, count int
+		cursor       string
+		loading      bool
+		want         bool
+	}{
+		{0, 5, "c", false, false},
+		{3, 5, "c", false, true},
+		{4, 5, "c", false, true},
+		{4, 5, "", false, false},
+		{4, 5, "c", true, false},
+	}
+	for _, c := range cases {
+		a, _ := appWithPlayer()
+		a.playerState = player.State{Active: true, Index: c.index, Count: c.count}
+		a.queueCursor, a.queueLoading = c.cursor, c.loading
+		if got := a.fetchQueuePageCmd() != nil; got != c.want {
+			t.Errorf("index %d/%d cursor %q loading %v: fetch %v, want %v", c.index, c.count, c.cursor, c.loading, got, c.want)
+		}
+	}
+}
+
+// jukeboxRecorder records GetJukebox calls.
+type jukeboxRecorder struct {
+	*api.MockClient
+	genre, cursor string
+}
+
+func (r *jukeboxRecorder) GetJukebox(genre, cursor string) ([]model.Post, string, error) {
+	r.genre, r.cursor = genre, cursor
+	return nil, "next", nil
+}
+
+func TestQueueFetch_UsesQueueGenreAndGen(t *testing.T) {
+	rec := &jukeboxRecorder{MockClient: api.NewMockClient()}
+	f := newFakePlayer()
+	a := NewApp(rec).WithPlayer(f)
+	a.playerState = player.State{Active: true, Index: 0, Count: 1}
+	a.queueGenre, a.queueCursor, a.queueGen = "punk", "c", 7
+	msg, ok := a.fetchQueuePageCmd()().(queuePageMsg)
+	if !ok || msg.gen != 7 || msg.cursor != "next" {
+		t.Fatalf("msg = %#v", msg)
+	}
+	if rec.genre != "punk" || rec.cursor != "c" {
+		t.Errorf("GetJukebox(%q, %q), want punk, c", rec.genre, rec.cursor)
+	}
+	if !a.queueLoading {
+		t.Error("not marked loading")
+	}
+}
+
+func TestQueuePage_AppendsFilteredTracks(t *testing.T) {
+	a, f := appWithPlayer()
+	a.queueGen, a.queueLoading = 3, true
+	a.settings.FilterNSFW = true
+	audio := func(id string, nsfw bool) model.Post {
+		return model.Post{ID: id, IsNSFW: nsfw, Attachments: []model.Attachment{{Type: "audio", Origin: "latex", Src: "https://latex.gg/share/" + id + ".mp3", Title: id}}}
+	}
+	a2, _ := a.handleQueuePage(queuePageMsg{gen: 3, posts: []model.Post{audio("a", false), audio("n", true)}, cursor: "c3"})
+	if len(f.tracks) != 1 || f.tracks[0].Title != "a" {
+		t.Errorf("appended %v, want only a", f.tracks)
+	}
+	if a2.queueCursor != "c3" || a2.queueLoading {
+		t.Errorf("cursor %q loading %v; want c3, false", a2.queueCursor, a2.queueLoading)
+	}
+}
+
+func TestQueuePage_EmptyPageStillAppends(t *testing.T) {
+	a, f := appWithPlayer()
+	a.handleQueuePage(queuePageMsg{posts: nil, cursor: "c4"})
+	if len(f.calls) != 1 || f.calls[0] != "append" {
+		t.Errorf("calls %v, want one append so the player signals and the next page is fetched", f.calls)
+	}
+}
+
+func TestQueuePage_StaleDropped(t *testing.T) {
+	a, f := appWithPlayer()
+	a.queueGen, a.queueCursor, a.queueLoading = 2, "c", true
+	a2, _ := a.handleQueuePage(queuePageMsg{gen: 1, posts: []model.Post{{ID: "x"}}, cursor: "old"})
+	if len(f.calls) != 0 || a2.queueCursor != "c" || !a2.queueLoading {
+		t.Errorf("stale page applied: calls %v cursor %q loading %v", f.calls, a2.queueCursor, a2.queueLoading)
+	}
+}
+
+func TestQueuePage_ErrorStopsGrowing(t *testing.T) {
+	a, f := appWithPlayer()
+	a.queueCursor, a.queueLoading = "c", true
+	a2, _ := a.handleQueuePage(queuePageMsg{err: errors.New("boom")})
+	if a2.queueCursor != "" || a2.queueLoading || len(f.calls) != 0 {
+		t.Errorf("after error: cursor %q loading %v calls %v", a2.queueCursor, a2.queueLoading, f.calls)
+	}
+}
+
+func TestJukeboxReload_LeavesQueueAlone(t *testing.T) {
+	a, _ := genreJukeboxApp("rnb", "c2")
+	a2, _ := press(&a, keyMsg("P"))
+	a3, _ := a2.updateInner(jukeboxLoadedMsg{genre: "rnb", posts: nil, cursor: "other"})
+	a3.jukebox = a3.jukebox.SetFetching("punk")
+	if a3.queueGenre != "rnb" || a3.queueCursor != "c2" || a3.queueGen != 1 {
+		t.Errorf("queue changed by the tab: genre %q cursor %q gen %d", a3.queueGenre, a3.queueCursor, a3.queueGen)
+	}
+}
+
+func TestRenderNowPlaying_Genre(t *testing.T) {
+	s := player.State{Active: true, Volume: 100, Track: player.Track{Title: "A fairly long title for this test", Artist: "Someone"}}
+	if got := ansi.Strip(renderNowPlaying(s, "rnb", 100)); !strings.HasPrefix(got, " ⏮  ⏸  ⏭   [rnb]  A fairly") {
+		t.Errorf("wide: %q", got)
+	}
+	if got := ansi.Strip(renderNowPlaying(s, "rnb", 25)); !strings.Contains(got, "[rnb]") {
+		t.Errorf("narrow lost the genre: %q", got)
+	}
+	if got := ansi.Strip(renderNowPlaying(s, "", 100)); strings.Contains(got, "[") {
+		t.Errorf("no genre shows brackets: %q", got)
+	}
+}
+
+func TestSeparatorRow_ShowsQueueGenre(t *testing.T) {
+	a, _ := appWithPlayer()
+	a.width, a.active = 100, screenGuilds
+	a.queueGenre = "rnb"
+	a.playerState = player.State{Active: true, Track: player.Track{Title: "One"}, Volume: 100}
+	if got := ansi.Strip((TabsLayout{}).renderSeparatorRow(&a)); !strings.Contains(got, "[rnb]  One") {
+		t.Errorf("row = %q", got)
+	}
+}
+
+func TestRenderNowPlaying_OneReversedStyle(t *testing.T) {
+	s := player.State{Active: true, Pos: 1, Duration: 60, Volume: 50, Track: player.Track{Title: "T"}}
+	got := renderNowPlaying(s, "", 80)
+	want := theme.Highlight.Reverse(true).Render(ansi.Strip(got))
+	if got != want {
+		t.Errorf("bar is not one reversed span:\n got %q\nwant %q", got, want)
 	}
 }

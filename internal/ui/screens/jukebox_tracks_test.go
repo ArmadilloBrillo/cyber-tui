@@ -6,6 +6,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/ragnar/cyber-tui/internal/model"
+	"github.com/ragnar/cyber-tui/internal/ui/screens"
 )
 
 func TestJukeboxTracks_FlattensAndStartsAtSelection(t *testing.T) {
@@ -31,5 +32,22 @@ func TestJukeboxTracks_FlattensAndStartsAtSelection(t *testing.T) {
 func TestJukeboxTracks_Empty(t *testing.T) {
 	if tracks, start := readyJukebox().Tracks(); len(tracks) != 0 || start != -1 {
 		t.Errorf("got %d tracks, start %d; want 0, -1", len(tracks), start)
+	}
+}
+
+func TestJukeboxTracksFunc_AppliesListFilters(t *testing.T) {
+	nsfw := trackPost("nsfw")
+	nsfw.IsNSFW = true
+	muted := trackPost("muted")
+	muted.Topics = []string{"spoilers"}
+	noAudio := model.Post{ID: "n"}
+	posts := []model.Post{trackPost("a"), nsfw, muted, noAudio, trackPost("b")}
+
+	got := screens.JukeboxTracks(posts, true, []string{"spoilers"})
+	if len(got) != 2 || got[0].Title != "Song a" || got[1].Title != "Song b" {
+		t.Errorf("filtered = %v, want Song a, Song b", got)
+	}
+	if got := screens.JukeboxTracks(posts, false, nil); len(got) != 4 {
+		t.Errorf("unfiltered = %d tracks, want 4", len(got))
 	}
 }

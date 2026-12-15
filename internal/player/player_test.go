@@ -397,3 +397,46 @@ func TestEndFile_RetryResetsPerTrack(t *testing.T) {
 		t.Errorf("b was not retried: load %q, err seq %d", got, p.State().ErrSeq)
 	}
 }
+
+func TestAppend_GrowsQueue(t *testing.T) {
+	f, start := newFake(t)
+	p := player.NewWithStart(start)
+	defer p.Close()
+	p.Play([]player.Track{yt("a")}, 0)
+	waitLoads(t, f, 1)
+	<-p.Changes()
+	p.Append([]player.Track{yt("b"), {Origin: "youtube", URL: "http://10.0.0.1/x"}})
+	if s := p.State(); s.Count != 2 {
+		t.Errorf("count = %d, want 2 (disallowed track dropped)", s.Count)
+	}
+	p.Next()
+	waitLoads(t, f, 2)
+	if got := p.State().Track.Title; got != "b" {
+		t.Errorf("current = %q, want b", got)
+	}
+}
+
+func TestAppend_EmptySignals(t *testing.T) {
+	f, start := newFake(t)
+	p := player.NewWithStart(start)
+	defer p.Close()
+	p.Play([]player.Track{yt("a")}, 0)
+	waitLoads(t, f, 1)
+	<-p.Changes()
+	p.Append(nil)
+	select {
+	case <-p.Changes():
+	case <-time.After(time.Second):
+		t.Fatal("no change signal after an empty Append")
+	}
+}
+
+func TestAppend_IgnoredWhenStopped(t *testing.T) {
+	_, start := newFake(t)
+	p := player.NewWithStart(start)
+	defer p.Close()
+	p.Append([]player.Track{yt("a")})
+	if s := p.State(); s.Active || s.Count != 0 {
+		t.Errorf("stopped player grew: active %v count %d", s.Active, s.Count)
+	}
+}

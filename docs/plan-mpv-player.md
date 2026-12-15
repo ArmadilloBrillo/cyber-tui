@@ -144,6 +144,12 @@ shown.
 Title and artist come from the attachment, not `media-title`. Truncated to
 the width; time and volume are dropped first when narrow.
 
+After the live check (2026-12-15) the bar became
+`⏮  ⏸  ⏭   [genre]  Title · Artist   1:12 / 3:05   vol 60` (▶ in the
+middle while paused), drawn as one block in reverse video of the theme's
+highlight colour with a space of padding on each side, and centred on the
+row beside the feed's new-entries label.
+
 ### Keys
 
 All are unused on every screen today (`P` is promote on Guilds, so it is
@@ -173,8 +179,22 @@ and `hardBreakReserved` (`internal/ui/screens/hardbreak.go:20`). Keys go in
   with several) and starts at the selected one. The queue is a slice plus
   a cursor: `>` is cursor+1, `<` is cursor-1. A genre change or refresh
   does not touch a running queue.
-- Pages loaded later are not appended in this version; the queue stops at
-  the end of the snapshot.
+- The queue fetches its own pages (changed after the live check,
+  2026-12-15; the first version stopped at the end of the snapshot, which
+  ran out quickly when skipping from other tabs):
+  - `P` records the Jukebox's genre ("" for all) and the cursor of its next
+    page. Pressing `P` again replaces the queue and starts over with the
+    genre the Jukebox shows then.
+  - When the current track is within 2 of the end, the App fetches the
+    next page of that genre (`GET /v1/posts?audio=1` or `?genre=`) and
+    appends its tracks, with the Jukebox's NSFW and muted-topic filters
+    (`screens.JukeboxTracks`). A page that is all filtered out leads to the
+    next fetch.
+  - Refreshing the Jukebox tab or changing its genre does not touch a
+    running queue, which keeps fetching its own genre.
+  - A failed fetch stops the queue growing until the next `P` (no retry).
+- The bar shows the queue's genre in brackets after the controls, on every
+  tab, so it stays visible when the title is cut.
 
 ### Input safety
 
@@ -273,7 +293,6 @@ with the bar ticking.
   or a named pipe, and a Job Object. Until then the player is off on
   Windows, the same as mpv missing.
 - Seek, mute, a history/up-next panel, Radio, shuffle, repeat.
-- Appending later Jukebox pages to a running queue.
 - Play from feed, post detail, cIRC and C-Mail track blocks.
 - Restoring the queue after a restart; a saved volume.
 - Audio over SSH (PulseAudio forwarding: client setup, Linux only).

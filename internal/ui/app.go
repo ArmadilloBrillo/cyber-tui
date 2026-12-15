@@ -644,6 +644,14 @@ type App struct {
 	playerErrSeq  int
 	playerWaiting bool // a waitPlayerCmd is outstanding
 
+	// The queue fetches its own Jukebox pages, apart from the tab, for the
+	// genre the Jukebox showed when P was pressed. queueGen drops pages
+	// fetched for an earlier queue.
+	queueGenre   string
+	queueCursor  string // next page; "" when there is none
+	queueLoading bool
+	queueGen     int
+
 	// bookmarkedPostIDs and bookmarkedReplyIDs track which posts/replies the current
 	// user has bookmarked, populated from the bookmarks list and kept in sync on
 	// create/delete. Used to show [★] indicators in feed, postdetail, and topics.
@@ -1035,8 +1043,11 @@ func (a *App) updateInner(msg tea.Msg) (*App, tea.Cmd) {
 	if a2, cmd, ok := a.handleAuth(msg); ok {
 		return a2, cmd
 	}
-	if _, ok := msg.(playerChangedMsg); ok {
+	switch m := msg.(type) {
+	case playerChangedMsg:
 		return a.handlePlayerChanged()
+	case queuePageMsg:
+		return a.handleQueuePage(m)
 	}
 	if a2, cmd, ok := a.handleFeed(msg); ok {
 		return a2, cmd

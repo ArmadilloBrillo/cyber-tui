@@ -3,13 +3,16 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/ragnar/cyber-tui/internal/model"
 	"github.com/ragnar/cyber-tui/internal/player"
+	"github.com/ragnar/cyber-tui/internal/ui/screens"
 	"github.com/ragnar/cyber-tui/internal/ui/theme"
 )
 
@@ -27,9 +30,20 @@ func (a App) waitPlayerCmd() tea.Cmd {
 	}
 }
 
+// queuePageMsg is a Jukebox page the player fetched for its queue.
+type queuePageMsg struct {
+	gen    int
+	posts  []model.Post
+	cursor string
+	err    error
+}
+
+// queueAhead is how close to the end of the queue the next page is fetched.
+const queueAhead = 2
+
 func (a *App) handlePlayerChanged() (*App, tea.Cmd) {
 	a.playerState = a.player.State()
-	cmd := a.waitPlayerCmd()
+	cmd := tea.Batch(a.waitPlayerCmd(), a.fetchQueuePageCmd())
 	if s := a.playerState; s.ErrSeq > a.playerErrSeq {
 		a.playerErrSeq = s.ErrSeq
 		var n tea.Cmd
@@ -39,8 +53,50 @@ func (a *App) handlePlayerChanged() (*App, tea.Cmd) {
 	return a, cmd
 }
 
+// fetchQueuePageCmd fetches the queue's next page when the current track is
+// within queueAhead of the end.
+func (a *App) fetchQueuePageCmd() tea.Cmd {
+	s := a.playerState
+	if !s.Active || a.queueLoading || a.queueCursor == "" || s.Index < s.Count-queueAhead {
+		return nil
+	}
+	a.queueLoading = true
+	gen, genre, cursor := a.queueGen, a.queueGenre, a.queueCursor
+	return func() tea.Msg {
+		posts, next, err := a.client.GetJukebox(genre, cursor)
+		return queuePageMsg{gen: gen, posts: posts, cursor: next, err: err}
+	}
+}
+
+func (a *App) handleQueuePage(m queuePageMsg) (*App, tea.Cmd) {
+	if m.gen != a.queueGen {
+		return a, nil
+	}
+	a.queueLoading = false
+	if m.err != nil {
+		// ponytail: no retry; the queue stops growing until the next P.
+		log.Printf("player: queue page: %v", m.err)
+		a.queueCursor = ""
+		return a, nil
+	}
+	a.queueCursor = m.cursor
+	// Append signals a change even when the page was all filtered out, and
+	// the handler then fetches the next one.
+	a.player.Append(toTracks(screens.JukeboxTracks(m.posts, a.settings.FilterNSFW, a.settings.MutedTopics)))
+	return a, nil
+}
+
+func toTracks(atts []model.Attachment) []player.Track {
+	tracks := make([]player.Track, len(atts))
+	for i, at := range atts {
+		tracks[i] = player.Track{Origin: at.Origin, URL: at.Src, Title: at.Title, Artist: at.Artist}
+	}
+	return tracks
+}
+
 // playSelectedTrack plays the Jukebox selection and queues the rest of the
-// list. Without mpv the track opens in the browser instead.
+// list; further pages of the same genre follow (fetchQueuePageCmd). Without
+// mpv the track opens in the browser instead.
 func (a *App) playSelectedTrack() (*App, tea.Cmd, bool) {
 	if a.player == nil {
 		if a.ephemeral {
@@ -54,13 +110,12 @@ func (a *App) playSelectedTrack() (*App, tea.Cmd, bool) {
 	if start < 0 {
 		return a, nil, true
 	}
-	tracks := make([]player.Track, len(atts))
-	for i, at := range atts {
-		tracks[i] = player.Track{Origin: at.Origin, URL: at.Src, Title: at.Title, Artist: at.Artist}
-	}
+	tracks := toTracks(atts)
 	var cmd tea.Cmd
 	switch err := a.player.Play(tracks, start); {
 	case err == nil:
+		a.queueGen++
+		a.queueGenre, a.queueCursor, a.queueLoading = a.jukebox.Genre(), a.jukebox.NextCursor(), false
 		if !a.playerWaiting {
 			a.playerWaiting = true
 			cmd = a.waitPlayerCmd()
@@ -80,14 +135,17 @@ func (a *App) playSelectedTrack() (*App, tea.Cmd, bool) {
 }
 
 // renderNowPlaying draws the player at its natural width, at most width
-// columns: controls, title and artist, time, volume. When narrow, volume
+// columns: controls, the queue's genre, title and artist, time, volume. When narrow, volume
 // goes first, then the time, then the title is cut.
-func renderNowPlaying(s player.State, width int) string {
+func renderNowPlaying(s player.State, genre string, width int) string {
 	toggle := "⏸"
 	if s.Paused {
 		toggle = "▶"
 	}
 	left := "⏮  " + toggle + "  ⏭   "
+	if genre != "" {
+		left += "[" + genre + "]  "
+	}
 	if s.Loading {
 		left += "loading… "
 	}
@@ -104,14 +162,17 @@ func renderNowPlaying(s player.State, width int) string {
 		right = append(right, clock(s.Pos)+" / "+clock(s.Duration))
 	}
 	right = append(right, fmt.Sprintf("vol %d", s.Volume))
+	// Reverse video, one colour, one space of padding on either side.
+	hl := theme.Highlight.Reverse(true)
+	width -= 2
 	const gap = "   "
 	for len(right) > 0 && lipgloss.Width(left+gap+strings.Join(right, gap)) > width {
 		right = right[:len(right)-1]
 	}
 	if len(right) == 0 {
-		return theme.Highlight.Render(ansi.Truncate(left, max(0, width), "…"))
+		return hl.Render(" " + ansi.Truncate(left, max(0, width), "…") + " ")
 	}
-	return theme.Highlight.Render(left) + gap + theme.Subtle.Render(strings.Join(right, gap))
+	return hl.Render(" " + left + gap + strings.Join(right, gap) + " ")
 }
 
 // clock formats seconds as m:ss, or h:mm:ss from an hour.
