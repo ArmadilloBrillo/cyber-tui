@@ -628,7 +628,7 @@ func (m FeedModel) Update(msg tea.Msg) (FeedModel, tea.Cmd) {
 		m.height = msg.Height
 		m.panel = m.panel.SetWidth(msg.Width)
 		if !m.ready {
-			m.viewport = viewport.New(msg.Width, m.viewportHeight())
+			m.viewport = newViewport(msg.Width, m.viewportHeight())
 			m = m.refreshContent()
 			m.ready = true
 		} else {

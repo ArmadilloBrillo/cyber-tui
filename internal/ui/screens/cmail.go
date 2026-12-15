@@ -958,8 +958,8 @@ func (m CMailModel) updateInner(msg tea.Msg) (CMailModel, tea.Cmd) {
 		listH := msg.Height - theme.ChromeHeight
 		detailH := m.viewportHeight()
 		if !m.ready {
-			m.listVP = viewport.New(msg.Width, listH)
-			m.viewport = viewport.New(msg.Width, detailH)
+			m.listVP = newViewport(msg.Width, listH)
+			m.viewport = newViewport(msg.Width, detailH)
 			m.listVP.SetContent(m.renderConvCards())
 			m.ready = true
 		} else {

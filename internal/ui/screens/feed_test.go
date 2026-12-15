@@ -833,3 +833,39 @@ func TestFeed_PendingNewCount_IgnoresHiddenPosts(t *testing.T) {
 		t.Errorf("PendingNewLabel = %q, want it to count 1", got)
 	}
 }
+
+// The bubbles viewport's default key map also pages on f, space and ctrl+d.
+// The feed passes keys it doesn't handle to its viewport, so those scrolled
+// the view without moving the selection.
+func TestFeed_UndocumentedPagerKeys_DoNotScroll(t *testing.T) {
+	newFeed := func() screens.FeedModel {
+		m := screens.NewFeedModel()
+		m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+		posts := make([]model.Post, 30)
+		for i := range posts {
+			posts[i] = model.Post{ID: strconv.Itoa(i), AuthorUsername: "alice", Content: "post " + strconv.Itoa(i)}
+		}
+		return m.SetPosts(posts, "")
+	}
+
+	keys := map[string]tea.KeyMsg{
+		"f":      {Type: tea.KeyRunes, Runes: []rune("f")},
+		"space":  {Type: tea.KeySpace},
+		"ctrl+d": {Type: tea.KeyCtrlD},
+	}
+	for name, k := range keys {
+		m := newFeed()
+		before := m.View()
+		m, _ = m.Update(k)
+		if m.View() != before {
+			t.Errorf("%s scrolled the feed", name)
+		}
+	}
+
+	m := newFeed()
+	before := m.View()
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	if m.View() == before {
+		t.Fatal("pgdown did not change the view; test setup cannot detect scrolling")
+	}
+}
