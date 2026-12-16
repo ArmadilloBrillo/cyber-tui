@@ -114,6 +114,10 @@ type Config struct {
 	// from an SSH-hosted (ephemeral) session — the toast would pop on the host.
 	DesktopNotifications bool `json:"desktopNotifications,omitempty"`
 
+	// Volume is the music player volume (0..100), saved on quit. Nil means
+	// absent, which defaults to 50; a pointer so a saved 0 survives.
+	Volume *int `json:"volume,omitempty"`
+
 	// KeywordAlerts is a user-edited list of words/phrases that raise a
 	// Notifications-tab entry (and, subject to DesktopNotifications, an OSC 9
 	// toast) whenever they appear as a whole word anywhere content is scanned
