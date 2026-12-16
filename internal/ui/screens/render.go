@@ -29,8 +29,10 @@ var timeNow = time.Now
 // 0 for the reading pane where the full content should be shown).
 // inlineImagesEnabled mirrors renderPostBody's parameter of the same name;
 // the returned []postImageSlot is nil whenever it's false.
-func RenderPost(p model.Post, selected bool, bookmarked bool, watched bool, width int, loc *time.Location, timeFormat string, maxBodyLines int, inlineImagesEnabled, revealCW bool) (string, []postImageSlot) {
-	content, imgSlots := renderPostBody(p, bookmarked, watched, width, loc, timeFormat, maxBodyLines, inlineImagesEnabled, revealCW)
+// imageSizeUncertain puts a text-art note in an audio track block's cover
+// column instead of a cover image (see coverModeFor).
+func RenderPost(p model.Post, selected bool, bookmarked bool, watched bool, width int, loc *time.Location, timeFormat string, maxBodyLines int, inlineImagesEnabled, imageSizeUncertain, revealCW bool) (string, []postImageSlot) {
+	content, imgSlots := renderPostBody(p, bookmarked, watched, width, loc, timeFormat, maxBodyLines, inlineImagesEnabled, imageSizeUncertain, revealCW)
 	boxStyle := theme.Border
 	if selected {
 		boxStyle = theme.ActiveBorder
@@ -48,7 +50,7 @@ func RenderPost(p model.Post, selected bool, bookmarked bool, watched bool, widt
 // arrow-key navigation) can cache this per post ID/width and skip the
 // markdown re-parse, instead of rebuilding every loaded post on every
 // keystroke.
-func renderPostBody(p model.Post, bookmarked bool, watched bool, width int, loc *time.Location, timeFormat string, maxBodyLines int, inlineImagesEnabled, revealCW bool) (string, []postImageSlot) {
+func renderPostBody(p model.Post, bookmarked bool, watched bool, width int, loc *time.Location, timeFormat string, maxBodyLines int, inlineImagesEnabled, imageSizeUncertain, revealCW bool) (string, []postImageSlot) {
 	innerWidth := width - 4
 
 	left := lipgloss.JoinHorizontal(lipgloss.Top,
@@ -151,10 +153,6 @@ func renderPostBody(p model.Post, bookmarked bool, watched bool, width int, loc 
 		body = markdown.Render(p.Content, 0)
 	}
 
-	if att := renderAttachments(p.Attachments); att != "" && !gated {
-		body = body + "\n" + att
-	}
-
 	var topicsSB strings.Builder
 	for _, t := range p.Topics {
 		topicsSB.WriteString(theme.Subtle.Render("#"+t) + " ")
@@ -169,6 +167,9 @@ func renderPostBody(p model.Post, bookmarked bool, watched bool, width int, loc 
 		// shrinking the card below what VisibleInlineImages/App assume it
 		// occupies and letting the image paint into the next post's card.
 		body = strings.TrimRight(body, "\n")
+	}
+	if !gated {
+		body, imgSlots = appendAttachments(body, imgSlots, lineBase, p.Attachments, innerWidth, coverModeFor(inlineImagesEnabled, imageSizeUncertain))
 	}
 	rows = append(rows, body)
 	if topics != "" {
@@ -294,6 +295,35 @@ func editedSuffix(editedAt time.Time) string {
 		return ""
 	}
 	return " (edited)"
+}
+
+// appendAttachments appends a post's or reply's attachments to body, which
+// starts at card row lineBase: the first audio attachment as a track block
+// after exactly one blank row (an empty body is that row), its cover slot on
+// the block's first row, then the other attachments' lines. body must already
+// be in its final shape (trimmed or not), since the block's row is counted
+// from its height.
+func appendAttachments(body string, slots []postImageSlot, lineBase int, atts []model.Attachment, inner int, mode coverMode) (string, []postImageSlot) {
+	audio, rest, ok := splitFirstAudio(atts)
+	if ok {
+		textW, withCover := trackLayout(inner, mode)
+		block, cover := trackBlock(trackLines(audio, textW), withCover, mode, audio)
+		blockLine := lineBase + 1
+		if len(slots) == 0 && strings.TrimSpace(body) == "" {
+			body = "\n" + block
+		} else {
+			blockLine += lipgloss.Height(body)
+			body += "\n\n" + block
+		}
+		for i := range cover {
+			cover[i].Line += blockLine
+		}
+		slots = append(slots, cover...)
+	}
+	if att := renderAttachments(rest); att != "" {
+		body += "\n" + att
+	}
+	return body, slots
 }
 
 // renderAttachments returns a formatted block for each attachment,

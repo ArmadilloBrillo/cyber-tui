@@ -55,7 +55,7 @@ func TestRenderPostBody_EventLineHiddenBehindCW(t *testing.T) {
 	p := evPost()
 	p.ContentWarning = "spoilers"
 
-	gated, _ := renderPostBody(p, false, false, 100, time.UTC, "datetime", postMaxBodyLines, false, false)
+	gated, _ := renderPostBody(p, false, false, 100, time.UTC, "datetime", postMaxBodyLines, false, false, false)
 	gated = ansi.Strip(gated)
 	if !strings.Contains(gated, "◷") {
 		t.Error("gated card should still show the ◷ header icon")
@@ -64,7 +64,7 @@ func TestRenderPostBody_EventLineHiddenBehindCW(t *testing.T) {
 		t.Errorf("gated card should not show the event line:\n%s", gated)
 	}
 
-	revealed, _ := renderPostBody(p, false, false, 100, time.UTC, "datetime", postMaxBodyLines, false, true)
+	revealed, _ := renderPostBody(p, false, false, 100, time.UTC, "datetime", postMaxBodyLines, false, false, true)
 	if !strings.Contains(ansi.Strip(revealed), "Thu 24 Dec 19:00 UTC+1 · in 15d 6h") {
 		t.Errorf("revealed card should show the event line:\n%s", ansi.Strip(revealed))
 	}

@@ -1269,8 +1269,8 @@ func (m ChatroomsModel) updateInner(msg tea.Msg) (ChatroomsModel, tea.Cmd) {
 		listH := msg.Height - theme.ChromeHeight
 		msgW, _ := m.panelWidths()
 		if !m.ready {
-			m.listVP = viewport.New(msg.Width, listH)
-			m.viewport = viewport.New(msgW, m.viewportHeight())
+			m.listVP = newViewport(msg.Width, listH)
+			m.viewport = newViewport(msgW, m.viewportHeight())
 			m.listVP.SetContent(m.renderRoomCards())
 			m.ready = true
 		} else {
@@ -2098,9 +2098,6 @@ func (m ChatroomsModel) updateBrowsingKey(msg tea.KeyMsg) (ChatroomsModel, tea.C
 		m.viewport.GotoBottom()
 		return m, nil
 	case "up":
-		if curPos == 0 {
-			return m.maybeLoadOlderMessages()
-		}
 		newPos, newOffset := pageNav(-1, m.viewport.Height, 0,
 			selOffsets(m.msgOffsets, sel), selHeights(m.msgHeights, sel), curPos, m.viewport.YOffset)
 		if newPos < 0 {
@@ -2127,11 +2124,8 @@ func (m ChatroomsModel) updateBrowsingKey(msg tea.KeyMsg) (ChatroomsModel, tea.C
 		m.viewport.SetYOffset(newOffset)
 		return m.refreshMessages(), nil
 	case "pgup":
-		if curPos == 0 {
-			return m.maybeLoadOlderMessages()
-		}
 		newPos, newOffset := curPos, m.viewport.YOffset
-		for i := 0; i < m.viewport.Height && newPos > 0; i++ {
+		for i := 0; i < m.viewport.Height && (newPos > 0 || newOffset > 0); i++ {
 			newPos, newOffset = pageNav(-1, m.viewport.Height, 0,
 				selOffsets(m.msgOffsets, sel), selHeights(m.msgHeights, sel), newPos, newOffset)
 		}

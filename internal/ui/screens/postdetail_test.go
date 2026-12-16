@@ -292,19 +292,10 @@ func TestPostDetail_VisibleInlineImages_MultipleImagesInOnePost(t *testing.T) {
 	}
 }
 
-// TestPostDetail_VisibleInlineImages_SurvivesScrollAwayAndBack is the
-// regression test for a 100%-reproducible live bug: with a post containing
-// an inline image taller than the viewport, pressing down to select the
-// first reply (scrolling the image out of view) and then pressing up just
-// enough to reselect the post (scrolling back onto it) left the image
-// failing to reappear on real iTerm2 — confirmed live to reproduce via
-// pure in-screen scrolling alone, no tab switch involved, and confirmed
-// here as a genuine viewport-positioning bug, not a redraw/timing issue:
-// pageNav's revealAbove (pager.go) bottom-aligned the
-// viewport when scrolling back onto an item taller than the pane, leaving
-// its top — where an image band usually sits — still scrolled out of view.
-// Fixed by top-aligning revealAbove unconditionally, matching revealBelow.
-// See docs/plan-inline-images-improvements.md Round 4/13.
+// TestPostDetail_VisibleInlineImages_SurvivesScrollAwayAndBack checks that an
+// image near the top of a taller-than-pane post comes back into view when
+// scrolling back up. Reselecting the post bottom-aligns it (pageNav's
+// revealAbove), so the image only reappears after further up presses.
 func TestPostDetail_VisibleInlineImages_SurvivesScrollAwayAndBack(t *testing.T) {
 	m := initPostDetail()
 	// Small pane so the post (image band + text) is taller than it —
@@ -340,10 +331,6 @@ func TestPostDetail_VisibleInlineImages_SurvivesScrollAwayAndBack(t *testing.T) 
 		t.Fatalf("setup: expected the image scrolled out of view once a reply is selected, got %+v", slots)
 	}
 
-	// Press up just enough to cross back onto the post (selection clears)
-	// — deliberately not settling any further, since a real user presses
-	// up only until the post is reselected, not dozens more times past
-	// that.
 	for i := 0; i < 60 && m.SelectedReplyID() != ""; i++ {
 		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")})
 	}
@@ -351,9 +338,11 @@ func TestPostDetail_VisibleInlineImages_SurvivesScrollAwayAndBack(t *testing.T) 
 		t.Fatalf("setup: expected back on the post after pressing up repeatedly, got reply %q selected", id)
 	}
 
-	finalSlots := m.VisibleInlineImages()
-	if len(finalSlots) != 1 {
-		t.Errorf("expected the image visible again immediately on scrolling back onto the post, got %d slots: %+v", len(finalSlots), finalSlots)
+	for i := 0; i < 60 && len(m.VisibleInlineImages()) == 0; i++ {
+		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")})
+	}
+	if finalSlots := m.VisibleInlineImages(); len(finalSlots) != 1 {
+		t.Errorf("expected the image visible again after scrolling up through the post, got %d slots: %+v", len(finalSlots), finalSlots)
 	}
 }
 
@@ -924,5 +913,45 @@ func TestPostDetail_View_RepliesDisabled_ShowsMarker(t *testing.T) {
 	m = m.SetPost(p)
 	if !strings.Contains(m.View(), "[replies off]") {
 		t.Error("post detail missing [replies off] marker")
+	}
+}
+
+func pdTrack(title string) model.Attachment {
+	return model.Attachment{Type: "audio", Src: "https://youtu.be/dQw4w9WgXcQ", Title: title, Artist: "Ramones", Genre: "punk"}
+}
+
+// The post's track block comes before its event box, with the cover on the
+// title's row; a nested reply's block is indented with the reply.
+func TestPostDetail_TrackBlocks(t *testing.T) {
+	m := initPostDetail()
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 80})
+	m, _ = m.Update(screens.SharedConfigMsg{InlineImagesEnabled: true})
+
+	post := pdPost("p1")
+	post.Attachments = []model.Attachment{pdTrack("Post Song")}
+	post.Event = &model.Event{Title: "stream", StartAt: time.Now().Add(48 * time.Hour), Location: "cIRC #music"}
+	m = m.SetPost(post)
+	parent := pdReply("r1", "", "someone", time.Now())
+	child := pdReply("r2", "r1", "other", time.Now())
+	child.Attachments = []model.Attachment{pdTrack("Reply Song")}
+	m = m.SetReplies([]model.Reply{parent, child})
+
+	view := ansi.Strip(m.View())
+	if i, j := strings.Index(view, "Post Song"), strings.Index(view, "cIRC #music"); i < 0 || j < 0 || i > j {
+		t.Errorf("want the track block before the event box:\n%s", view)
+	}
+	lines := strings.Split(view, "\n")
+	slots := m.VisibleInlineImages()
+	if len(slots) != 2 {
+		t.Fatalf("slots = %+v, want the post's and the reply's covers", slots)
+	}
+	for _, s := range slots {
+		want := map[string]string{"post:p1:cover": "Post Song", "reply:r2:cover": "Reply Song"}[s.Key]
+		if want == "" || !s.Cover || s.Row >= len(lines) || !strings.Contains(lines[s.Row], want) {
+			t.Errorf("slot %+v: want a cover on the %q row", s, want)
+		}
+	}
+	if s := slots[1]; s.Key != "reply:r2:cover" || s.ColIndent != 2+3 {
+		t.Errorf("reply cover = %+v, want ColIndent 5 (one nesting level)", s)
 	}
 }

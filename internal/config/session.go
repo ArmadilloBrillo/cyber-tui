@@ -136,6 +136,13 @@ type Config struct {
 	// default (tab shown) when absent from the JSON file.
 	HideGlobeTab bool `json:"hideGlobeTab,omitempty"`
 
+	// HideJukeboxTab hides the Jukebox tab the same way. Off by default.
+	HideJukeboxTab bool `json:"hideJukeboxTab,omitempty"`
+
+	// NoAudioPlayback turns in-app playback through mpv off: P on the
+	// Jukebox opens the track in the browser. Off by default (playback on).
+	NoAudioPlayback bool `json:"noAudioPlayback,omitempty"`
+
 	// RevealContentWarnings shows content-warned posts in full everywhere,
 	// keeping only the "CW: <text>" label. Off by default: the API requires
 	// such posts to reveal title, body and attachments only on request, and

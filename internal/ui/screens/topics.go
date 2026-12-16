@@ -79,7 +79,10 @@ type TopicsModel struct {
 	// postImages field for the same convention).
 	postImages          [][]postImageSlot
 	inlineImagesEnabled bool
-	revealCW            bool // SharedConfigMsg.RevealContentWarnings
+	// imageSizeUncertain mirrors SharedConfigMsg.ImageSizeUncertain: track
+	// blocks then show a text-art note instead of a cover.
+	imageSizeUncertain bool
+	revealCW           bool // SharedConfigMsg.RevealContentWarnings
 
 	bookmarkedPostIDs map[string]struct{}
 	watchedPostIDs    map[string]struct{}
@@ -262,6 +265,7 @@ func (m TopicsModel) Update(msg tea.Msg) (TopicsModel, tea.Cmd) {
 			}
 		}
 		m.inlineImagesEnabled = msg.InlineImagesEnabled
+		m.imageSizeUncertain = msg.ImageSizeUncertain
 		m.revealCW = msg.RevealContentWarnings
 		if m.ready {
 			m = m.refreshContent()
@@ -286,7 +290,7 @@ func (m TopicsModel) Update(msg tea.Msg) (TopicsModel, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		if !m.ready {
-			m.viewport = viewport.New(msg.Width, m.viewportHeight())
+			m.viewport = newViewport(msg.Width, m.viewportHeight())
 			m = m.refreshContent()
 			m.ready = true
 		} else {
@@ -600,7 +604,7 @@ func (m TopicsModel) renderTopicItem(topic model.Topic, isSelected bool) string 
 func (m TopicsModel) renderPostItem(p model.Post, selected bool) (string, []postImageSlot) {
 	_, bookmarked := m.bookmarkedPostIDs[p.ID]
 	_, watched := m.watchedPostIDs[p.ID]
-	return RenderPost(p, selected, bookmarked, watched, m.width, m.location(), m.timeDisplayFormat, postMaxBodyLines, m.inlineImagesEnabled, m.revealCW)
+	return RenderPost(p, selected, bookmarked, watched, m.width, m.location(), m.timeDisplayFormat, postMaxBodyLines, m.inlineImagesEnabled, m.imageSizeUncertain, m.revealCW)
 }
 
 func (m TopicsModel) refreshContent() TopicsModel {
@@ -641,18 +645,9 @@ func (m TopicsModel) VisibleInlineImages() []InlineImageSlot {
 			continue
 		}
 		for j, img := range m.postImages[i] {
-			abs := m.itemOffsets[i] + img.Line
-			if abs < top || abs+inlineImageMaxRows > bottom {
-				continue
+			if s, ok := visibleSlot(img, j, m.itemOffsets[i]+img.Line, top, bottom, 0, m.width, "topicpost:"+p.ID); ok {
+				slots = append(slots, s)
 			}
-			slots = append(slots, InlineImageSlot{
-				URL:       img.URL,
-				Row:       abs - top,
-				ColIndent: 2,
-				MaxCols:   m.width - 4,
-				MaxRows:   inlineImageEncodeMaxRows,
-				Key:       fmt.Sprintf("topicpost:%s:%d", p.ID, j),
-			})
 		}
 	}
 	return slots

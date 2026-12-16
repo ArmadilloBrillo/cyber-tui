@@ -150,11 +150,11 @@ Changes are accumulated in memory until `ctrl+s` is pressed. This respects the A
 
 **alerts:** bookmark alerts, reply alerts, poke alerts, alert keywords (opens the keyword editor), desktop notifications (OSC 9)
 
-**feed & posts:** filter nsfw, show guild posts in feed, auto-refresh (background poll), always reveal content warnings, default public post, auto-watch on reply, show follower count
+**feed & posts:** filter nsfw, show guild posts in feed, hide audio in feed, auto-refresh (background poll), always reveal content warnings, default public post, auto-watch on reply, show follower count
 
-**display:** time format (datetime / relative / unix / swatch), timezone, thread depth, color nicknames, show globe tab
+**display:** time format (datetime / relative / unix / swatch), timezone, thread depth, color nicknames, show globe tab, show jukebox tab
 
-**images:** image viewer, then (terminal viewer only) graphics protocol, inline images, dithering, and (dithering on only) sharpness and color
+**media:** image viewer, then (terminal viewer only) graphics protocol, inline images, dithering, and (dithering on only) sharpness and color; play music in app. Called "images" before the music setting was added.
 
 **chat & compose:** line break key, typing indicators
 
@@ -176,6 +176,30 @@ tab, not this screen; included in `PATCH /v1/settings`. See `docs/54-muted-topic
   sidebar, arrow-key cycling, and the `g l` leader chord — the same
   `visibleTabs`/`leaderRows` filtering Search's hidden entry already uses.
   See `docs/55-globe.md`.
+
+**Show jukebox tab (display group; local-only):**
+- Show jukebox tab (bool): toggles `config.Config.HideJukeboxTab` (inverted:
+  `App.showJukeboxTab`), with the same `tabHidden` filtering as Globe. See
+  `docs/63-jukebox.md`.
+
+**Play music in app (media group; local-only):**
+- Play music in app (bool, on by default): toggles
+  `config.Config.NoAudioPlayback` (inverted: `App.audioPlayback`). When off,
+  `P` on the Jukebox opens the track in the browser, the player keys are
+  not bound, and the player section of the help and the `P` hint are
+  hidden. Turning it off while a track plays stops it. Has no effect over
+  SSH, where playback is always off. See `docs/plan-mpv-player.md`.
+
+**Hide audio in feed (feed & posts group; API `hideAudioInFeed`):**
+- Removed in `6a67f21` as web-only, added back for API v0.9.7 once the TUI
+  rendered audio attachments. The server does not filter by it (checked live
+  2026-12-14), so the feed hides posts with an audio attachment itself. Read
+  from `GET /v1/settings` and sent back on every PATCH, so a TUI save never
+  resets the website's value. The Jukebox tab ignores it.
+
+**Save guard:** nothing is PATCHed until `GET /v1/settings` has succeeded in
+the current session. Before that, `App.settings` holds zero values (or the
+previous account's), and a save would reset every setting on the server.
 
 ---
 

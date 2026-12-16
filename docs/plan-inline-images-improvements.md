@@ -753,6 +753,31 @@ again instead of continuing to chase terminal-timing theories. The manual-feed-r
 blackout (distinct repro, not yet explained by this fix) and general live re-confirmation on
 real iTerm2 remain open.
 
+**Note (2026-12-11): Round 13's `revealAbove` change was reverted.** Bottom-aligning a
+taller-than-pane item when scrolling up onto it is restored in `pageNav` (`pager.go`), for
+PostDetail, cIRC and C-Mail browsing. Round 13's reasoning did not hold up on review:
+
+- *"Possibly-intentional, it wasn't."* Commit 1a5bead (PR #25) specified bottom-aligning tall
+  items on the way up as the intended rule, restoring PostDetail's earlier behaviour. That
+  history was not checked before calling it unintentional.
+- *"A real asymmetry."* Moving down onto a tall item top-aligns it and moving up onto one
+  bottom-aligns it: both land on the edge nearest to where the user came from, which is the
+  symmetric pair. The `feed.go` comparison is to a list of whole cards, not to scrolling
+  through an item's body.
+- *The symptom.* By this round's own account, the image reappeared once the user kept pressing
+  up until the viewport reached it. That is the intended line-by-line scrolling working, not
+  an image failure; the regression test asserted visibility at the instant of reselection,
+  which encoded the scroll rule rather than an image property.
+- Round 14 found that Round 13's change did not fix the live repro (the post fit in the pane,
+  so `revealAbove` was never involved); the actual cause was the empty PostDetail selection
+  key in `App.activeSelectionKey()`.
+
+The tests now press up until the image is visible
+(`TestPostDetail_VisibleInlineImages_SurvivesScrollAwayAndBack`), and
+`TestPageNav_UpOntoTallItem_BottomAligns` pins the bottom-align rule. cIRC and C-Mail's
+up/PgUp handlers no longer skip `pageNav` on the oldest loaded message, so they scroll through
+a tall oldest message before triggering the history load at its top.
+
 **Round 14 — Round 13 didn't fix the live repro either; found via live logging what static
 reading of `revealAbove` couldn't have caught.** Live re-test, this time isolating tab-switching
 entirely (staying on PostDetail, only pressing down/up): still went black. The debug log for

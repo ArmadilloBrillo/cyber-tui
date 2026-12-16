@@ -536,3 +536,10 @@ func TestRenderChatInput_Ghost(t *testing.T) {
 		})
 	}
 }
+
+func TestFilterAmbiguousKeyMsg_KeepsBullet(t *testing.T) {
+	got, _ := filterAmbiguousKeyMsg(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("•§")})
+	if string(got.Runes) != "• " {
+		t.Errorf("runes = %q, want the bullet kept and § replaced by a space", string(got.Runes))
+	}
+}

@@ -112,8 +112,11 @@ type FeedModel struct {
 	// PostDetailModel's field of the same name. postImages is parallel to
 	// postOffsets/visiblePosts(); only ever populated when this is true.
 	inlineImagesEnabled bool
-	revealCW            bool // SharedConfigMsg.RevealContentWarnings
-	postImages          [][]postImageSlot
+	// imageSizeUncertain mirrors SharedConfigMsg.ImageSizeUncertain: track
+	// blocks then show a text-art note instead of a cover.
+	imageSizeUncertain bool
+	revealCW           bool // SharedConfigMsg.RevealContentWarnings
+	postImages         [][]postImageSlot
 
 	currentUsername        string // set after login; used to guard the delete key
 	currentUserIsSupporter bool   // set after login/profile load; edit requires supporter status
@@ -127,6 +130,7 @@ type FeedModel struct {
 	watchedPostIDs    map[string]struct{}
 	filterNSFW        bool
 	mutedTopics       map[string]struct{} // Settings.MutedTopics; posts tagged with any are hidden
+	hideAudio         bool                // Settings.HideAudioInFeed; the server doesn't filter
 
 	// bodyCache memoizes renderPostBody per post ID, keyed additionally by
 	// whatever else affects its output — see renderPost. Selection state
@@ -269,13 +273,13 @@ func (m FeedModel) SetPendingNew(posts []model.Post) FeedModel {
 
 // PendingNewCount reports how many staged-but-unmerged posts are pending,
 // for the tab-bar badge.
-func (m FeedModel) PendingNewCount() int { return len(m.pendingNew) }
+func (m FeedModel) PendingNewCount() int { return len(m.VisibleOf(m.pendingNew)) }
 
 // PendingNewLabel returns the "↑ load N new entries ↑" chrome message for
 // the separator bar, or "" if nothing is pending. N is a floor ("N+") when
 // pendingCapped is set — see SetPendingNew.
 func (m FeedModel) PendingNewLabel() string {
-	n := len(m.pendingNew)
+	n := m.PendingNewCount()
 	if n == 0 {
 		return ""
 	}
@@ -407,21 +411,53 @@ func (m FeedModel) RemovePost(postID string) FeedModel {
 	return m
 }
 
-func (m FeedModel) visiblePosts() []model.Post {
-	if !m.filterNSFW && len(m.mutedTopics) == 0 {
-		return m.posts
+func (m FeedModel) visiblePosts() []model.Post { return m.VisibleOf(m.posts) }
+
+// VisibleOf returns the posts the feed's client-side filters (NSFW, muted
+// topics, hideAudioInFeed) let through.
+func (m FeedModel) VisibleOf(posts []model.Post) []model.Post {
+	if !m.filterNSFW && len(m.mutedTopics) == 0 && !m.hideAudio {
+		return posts
 	}
-	out := m.posts[:0:0]
-	for _, p := range m.posts {
+	out := posts[:0:0]
+	for _, p := range posts {
 		if m.filterNSFW && p.IsNSFW {
 			continue
 		}
 		if topicMuted(p.Topics, m.mutedTopics) {
 			continue
 		}
+		if m.hideAudio && hasAudio(p.Attachments) {
+			continue
+		}
 		out = append(out, p)
 	}
 	return out
+}
+
+func hasAudio(attachments []model.Attachment) bool {
+	for _, a := range attachments {
+		if a.Type == "audio" {
+			return true
+		}
+	}
+	return false
+}
+
+// NeedsMore reports whether the visible posts don't fill the viewport while
+// a next page exists. Paging otherwise only starts from a keypress at the
+// bottom, which never comes when the filters hid most or all of a page.
+func (m FeedModel) NeedsMore() bool {
+	return m.ready && !m.fetching && !m.loading && !m.exhausted && m.nextCursor != "" &&
+		m.viewport.TotalLineCount() <= m.viewport.Height
+}
+
+// LoadMoreIfShort loads the next page when NeedsMore.
+func (m FeedModel) LoadMoreIfShort() (FeedModel, tea.Cmd) {
+	if !m.NeedsMore() {
+		return m, nil
+	}
+	return m.triggerLoadMore()
 }
 
 func (m FeedModel) SetRelaxed(relaxed bool) FeedModel {
@@ -546,8 +582,9 @@ func (m FeedModel) Update(msg tea.Msg) (FeedModel, tea.Cmd) {
 		m.panel = m.panel.SetHardBreakKey(msg.HardBreakKey)
 		m.timeDisplayFormat = msg.Settings.TimeDisplayFormat
 		m.defaultPublicPost = msg.Settings.DefaultPublicPost
-		imagesChanged := msg.InlineImagesEnabled != m.inlineImagesEnabled
+		imagesChanged := msg.InlineImagesEnabled != m.inlineImagesEnabled || msg.ImageSizeUncertain != m.imageSizeUncertain
 		m.inlineImagesEnabled = msg.InlineImagesEnabled
+		m.imageSizeUncertain = msg.ImageSizeUncertain
 		m.revealCW = msg.RevealContentWarnings
 		m = m.SetRelaxed(msg.Relaxed)
 		m = m.SetLocation(msg.Loc)
@@ -555,8 +592,9 @@ func (m FeedModel) Update(msg tea.Msg) (FeedModel, tea.Cmd) {
 		if mutedChanged {
 			m.mutedTopics = mutedSet(msg.Settings.MutedTopics)
 		}
-		if msg.Settings.FilterNSFW != m.filterNSFW || mutedChanged {
+		if msg.Settings.FilterNSFW != m.filterNSFW || mutedChanged || msg.Settings.HideAudioInFeed != m.hideAudio {
 			m.filterNSFW = msg.Settings.FilterNSFW
+			m.hideAudio = msg.Settings.HideAudioInFeed
 			m.selectedIndex = 0
 			if m.ready {
 				m = m.refreshContent()
@@ -590,7 +628,7 @@ func (m FeedModel) Update(msg tea.Msg) (FeedModel, tea.Cmd) {
 		m.height = msg.Height
 		m.panel = m.panel.SetWidth(msg.Width)
 		if !m.ready {
-			m.viewport = viewport.New(msg.Width, m.viewportHeight())
+			m.viewport = newViewport(msg.Width, m.viewportHeight())
 			m = m.refreshContent()
 			m.ready = true
 		} else {
@@ -703,7 +741,7 @@ func (m FeedModel) Update(msg tea.Msg) (FeedModel, tea.Cmd) {
 				m = m.refreshContent()
 				m = m.ensureSelectedVisible()
 				return m, nil
-			} else if len(m.pendingNew) > 0 && !m.refreshing {
+			} else if m.PendingNewCount() > 0 && !m.refreshing {
 				m.refreshing = true
 				m = m.refreshContent()
 				return m, tea.Tick(feedMergeAnimDelay, func(time.Time) tea.Msg { return mergePendingTickMsg{} })
@@ -809,7 +847,7 @@ func (m FeedModel) Update(msg tea.Msg) (FeedModel, tea.Cmd) {
 				m = m.refreshContent()
 				m = m.ensureSelectedVisible()
 				return m, nil
-			} else if len(m.pendingNew) > 0 && !m.refreshing {
+			} else if m.PendingNewCount() > 0 && !m.refreshing {
 				m.refreshing = true
 				m = m.refreshContent()
 				return m, tea.Tick(feedMergeAnimDelay, func(time.Time) tea.Msg { return mergePendingTickMsg{} })
@@ -922,7 +960,7 @@ func (m FeedModel) buildContent() (string, []int, [][]postImageSlot) {
 		prefix = theme.Subtle.Render("  fetching new posts...") + "\n"
 		startLine = 1
 	}
-	if len(m.posts) == 0 {
+	if len(m.visiblePosts()) == 0 {
 		if m.err != nil {
 			return prefix + theme.Subtle.Render("  couldn't load feed"), nil, nil
 		}
@@ -976,6 +1014,7 @@ type feedBodyCacheEntry struct {
 	repliesDisabled     bool
 	editedAt            time.Time
 	inlineImagesEnabled bool
+	imageSizeUncertain  bool
 	revealCW            bool
 	themeName           string
 	eventKey            string // eventCacheKey: the event plus the minute, since its status text ages
@@ -1016,12 +1055,12 @@ func (m FeedModel) renderPost(p model.Post, selected bool) (string, []postImageS
 	eventKey := eventCacheKey(p.Event, timeNow())
 
 	body, imgSlots, ok := "", []postImageSlot(nil), false
-	if e, hit := m.bodyCache[p.ID]; hit && e.width == m.width && e.bookmarked == bookmarked && e.watched == watched && e.content == p.Content && e.title == p.Title && e.contentWarning == p.ContentWarning && e.topics == topics && e.isPublic == p.IsPublic && e.isNSFW == p.IsNSFW && e.repliesDisabled == p.RepliesDisabled && e.editedAt.Equal(p.EditedAt) && e.inlineImagesEnabled == m.inlineImagesEnabled && e.revealCW == m.revealCW && e.themeName == theme.CurrentName() && e.eventKey == eventKey {
+	if e, hit := m.bodyCache[p.ID]; hit && e.width == m.width && e.bookmarked == bookmarked && e.watched == watched && e.content == p.Content && e.title == p.Title && e.contentWarning == p.ContentWarning && e.topics == topics && e.isPublic == p.IsPublic && e.isNSFW == p.IsNSFW && e.repliesDisabled == p.RepliesDisabled && e.editedAt.Equal(p.EditedAt) && e.inlineImagesEnabled == m.inlineImagesEnabled && e.imageSizeUncertain == m.imageSizeUncertain && e.revealCW == m.revealCW && e.themeName == theme.CurrentName() && e.eventKey == eventKey {
 		body, imgSlots, ok = e.body, e.imgSlots, true
 	}
 	if !ok {
-		body, imgSlots = renderPostBody(p, bookmarked, watched, m.width, m.location(), m.timeDisplayFormat, postMaxBodyLines, m.inlineImagesEnabled, m.revealCW)
-		m.bodyCache[p.ID] = feedBodyCacheEntry{body: body, imgSlots: imgSlots, width: m.width, bookmarked: bookmarked, watched: watched, content: p.Content, title: p.Title, contentWarning: p.ContentWarning, topics: topics, isPublic: p.IsPublic, isNSFW: p.IsNSFW, repliesDisabled: p.RepliesDisabled, editedAt: p.EditedAt, inlineImagesEnabled: m.inlineImagesEnabled, revealCW: m.revealCW, themeName: theme.CurrentName(), eventKey: eventKey}
+		body, imgSlots = renderPostBody(p, bookmarked, watched, m.width, m.location(), m.timeDisplayFormat, postMaxBodyLines, m.inlineImagesEnabled, m.imageSizeUncertain, m.revealCW)
+		m.bodyCache[p.ID] = feedBodyCacheEntry{body: body, imgSlots: imgSlots, width: m.width, bookmarked: bookmarked, watched: watched, content: p.Content, title: p.Title, contentWarning: p.ContentWarning, topics: topics, isPublic: p.IsPublic, isNSFW: p.IsNSFW, repliesDisabled: p.RepliesDisabled, editedAt: p.EditedAt, inlineImagesEnabled: m.inlineImagesEnabled, imageSizeUncertain: m.imageSizeUncertain, revealCW: m.revealCW, themeName: theme.CurrentName(), eventKey: eventKey}
 	}
 
 	boxStyle := theme.Border
@@ -1045,6 +1084,17 @@ func (m FeedModel) SelectedPostID() string {
 		return ""
 	}
 	return visible[m.selectedIndex].ID
+}
+
+// SelectedTrack returns the selected post's first audio attachment, the one
+// its track block shows.
+func (m FeedModel) SelectedTrack() (model.Attachment, bool) {
+	visible := m.visiblePosts()
+	if m.selectedIndex < 0 || m.selectedIndex >= len(visible) {
+		return model.Attachment{}, false
+	}
+	a, _, ok := splitFirstAudio(visible[m.selectedIndex].Attachments)
+	return a, ok
 }
 
 // ansiTruncate truncates s to at most maxWidth terminal columns, appending "…" if truncated.
@@ -1116,18 +1166,9 @@ func (m FeedModel) VisibleInlineImages() []InlineImageSlot {
 			continue
 		}
 		for j, img := range m.postImages[i] {
-			abs := m.postOffsets[i] + img.Line
-			if abs < top || abs+inlineImageMaxRows > bottom {
-				continue
+			if s, ok := visibleSlot(img, j, m.postOffsets[i]+img.Line, top, bottom, 0, m.width, "post:"+p.ID); ok {
+				slots = append(slots, s)
 			}
-			slots = append(slots, InlineImageSlot{
-				URL:       img.URL,
-				Row:       abs - top,
-				ColIndent: 2,
-				MaxCols:   m.width - 4,
-				MaxRows:   inlineImageEncodeMaxRows,
-				Key:       fmt.Sprintf("post:%s:%d", p.ID, j),
-			})
 		}
 	}
 	return slots

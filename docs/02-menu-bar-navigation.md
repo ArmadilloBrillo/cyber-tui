@@ -9,9 +9,11 @@ scheme (see `docs/00-project-reference.md`'s "Keyboard Shortcuts" section
 for the full current inventory). Navigation now combines two schemes, both
 derived from the same `menuTabs` slice so they can't drift apart:
 
-- **Numeric aliases** (`1`-`9`) for the first 9 tabs, by position.
+- **Numeric aliases** (`1`-`9`) for the first 9 tabs, by position. Off since
+  the Jukebox tab (`numberKeysEnabled` in `internal/ui/layout_tabs.go`): a new
+  tab shifts every number after it. See `docs/63-jukebox.md`.
 - **Leader key** (`g` + a mnemonic letter, e.g. `g f` for Feed) reaches all
-  11 screens, including the two with no numeric alias (Search, Settings).
+  13 screens, Jukebox (`g k`) included.
 
 Search is further set apart from the other 10: it's a **hidden,
 explicit-entry-only destination** — not shown on the tab bar/sidebar and not
@@ -73,9 +75,9 @@ only ever supposed to be entered focused.
 
 | Key | Action |
 |---|---|
-| `←` / `→` | Cycle through the 10 visible tabs — Search is hidden and excluded, see above |
-| `1`-`9` | Jump directly to one of the first 9 tabs — see the numeric table in `docs/00-project-reference.md` |
-| `g` + letter | Jump directly to any of the 11 screens via its mnemonic, including Search — see the chord table in `docs/00-project-reference.md` |
+| `←` / `→` | Cycle through the 12 visible tabs (fewer when Globe or Jukebox is hidden); Search is hidden and excluded, see above |
+| `1`-`9` | Off (`numberKeysEnabled`); used to jump to one of the first 9 tabs |
+| `g` + letter | Jump directly to any of the 13 screens via its mnemonic, including Search: see the chord table in `docs/00-project-reference.md` |
 
 Arrow keys and the numeric/leader jumps are blocked from tab navigation when a text input is focused (CIRC, C-Mail, Search's query box, compose panels) so typing works normally in those screens.
 

@@ -1367,9 +1367,16 @@ func TestCMail_Up_WhileBrowsingAtOldest_StillTriggersHistoryLoad(t *testing.T) {
 		t.Fatalf("SelectedMessageID() = %q, want m2", m.SelectedMessageID())
 	}
 
-	_, cmd = sendSpecialKey(m, tea.KeyUp) // reaches m1 (oldest) — pagination fires
+	// m1 is taller than the pane, so reaching it bottom-aligns it; pagination
+	// fires once further up presses have scrolled to its top.
+	for i := 0; i < 30 && cmd == nil; i++ {
+		m, cmd = sendSpecialKey(m, tea.KeyUp)
+	}
+	if m.SelectedMessageID() != "m1" {
+		t.Errorf("SelectedMessageID() = %q, want m1", m.SelectedMessageID())
+	}
 	if cmd == nil {
-		t.Error("expected a history-load command when browsing reaches the oldest loaded message")
+		t.Error("expected a history-load command once browsing scrolls to the top of the oldest loaded message")
 	}
 }
 

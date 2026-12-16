@@ -5,7 +5,7 @@
 A rotating globe, rendered in Unicode quadrant block characters, plotting the
 caller's own location plus a toggleable marker set for every guild they
 belong to — their guild plus up to five apprenticeships. Reached via `g l` or
-arrow-cycling (it has no numeric alias — it's the 12th tab).
+arrow-cycling (it has no numeric alias; number keys are off, see `docs/63-jukebox.md`).
 
 The tab can be hidden entirely from Settings ("show globe tab", under the
 "globe" group) — a local-only preference (`config.Config.HideGlobeTab`,

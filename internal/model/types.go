@@ -53,7 +53,8 @@ type Follow struct {
 
 // Attachment represents a media attachment on a post or reply.
 // Type is "image", "gif", or "audio". Src is always present.
-// Image/gif-specific: Width, Height. Audio-specific: Origin, Artist, Title, Genre.
+// Image/gif-specific: Width, Height. Audio-specific: Origin, Artist, Title,
+// Genre, Cover (set on latex tracks; YouTube tracks use the video thumbnail).
 type Attachment struct {
 	Type   string
 	Src    string
@@ -63,6 +64,7 @@ type Attachment struct {
 	Artist string
 	Title  string
 	Genre  string
+	Cover  string
 }
 
 // Post maps to the post shape returned by GET /v1/posts.
@@ -231,6 +233,7 @@ type Settings struct {
 	ShowFollowerCount    bool
 	AutoWatchOnReply     bool
 	ShowGuildPostsInFeed bool
+	HideAudioInFeed      bool // the server doesn't filter; the feed hides audio posts itself
 	ColorNicknames       bool // colour cIRC usernames by a hash of the name
 	IconTheme            string
 	FollowedTopics       []string

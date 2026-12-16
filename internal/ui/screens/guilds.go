@@ -132,7 +132,10 @@ type GuildsModel struct {
 	// see TopicsModel's field of the same name for the convention.
 	postImages          [][]postImageSlot
 	inlineImagesEnabled bool
-	revealCW            bool // SharedConfigMsg.RevealContentWarnings
+	// imageSizeUncertain mirrors SharedConfigMsg.ImageSizeUncertain: track
+	// blocks then show a text-art note instead of a cover.
+	imageSizeUncertain bool
+	revealCW           bool // SharedConfigMsg.RevealContentWarnings
 }
 
 // NewGuildsModel returns a zero-value GuildsModel ready for first use.
@@ -460,6 +463,7 @@ func (m GuildsModel) Update(msg tea.Msg) (GuildsModel, tea.Cmd) {
 		m.ownApprenticeSlugs = msg.OwnApprenticeSlugs
 		m.guilds = sortGuildsForDisplay(m.guilds, m.ownGuildSlug, m.ownApprenticeSlugs)
 		m.inlineImagesEnabled = msg.InlineImagesEnabled
+		m.imageSizeUncertain = msg.ImageSizeUncertain
 		m.revealCW = msg.RevealContentWarnings
 		if m.ready {
 			m = m.refreshContent()
@@ -485,7 +489,7 @@ func (m GuildsModel) Update(msg tea.Msg) (GuildsModel, tea.Cmd) {
 		m.height = msg.Height
 		m.panel = m.panel.SetWidth(msg.Width)
 		if !m.ready {
-			m.viewport = viewport.New(msg.Width, m.viewportHeight())
+			m.viewport = newViewport(msg.Width, m.viewportHeight())
 			m = m.refreshContent()
 			m.ready = true
 		} else {
@@ -1077,7 +1081,7 @@ func (m GuildsModel) renderMemberItem(mem model.GuildMember, selected bool) stri
 func (m GuildsModel) renderPostItem(p model.Post, selected bool) (string, []postImageSlot) {
 	_, bookmarked := m.bookmarkedPostIDs[p.ID]
 	_, watched := m.watchedPostIDs[p.ID]
-	return RenderPost(p, selected, bookmarked, watched, m.width, m.location(), m.timeDisplayFormat, postMaxBodyLines, m.inlineImagesEnabled, m.revealCW)
+	return RenderPost(p, selected, bookmarked, watched, m.width, m.location(), m.timeDisplayFormat, postMaxBodyLines, m.inlineImagesEnabled, m.imageSizeUncertain, m.revealCW)
 }
 
 func (m GuildsModel) refreshContent() GuildsModel {
@@ -1124,18 +1128,9 @@ func (m GuildsModel) VisibleInlineImages() []InlineImageSlot {
 			continue
 		}
 		for j, img := range m.postImages[i] {
-			abs := m.itemOffsets[i] + img.Line
-			if abs < top || abs+inlineImageMaxRows > bottom {
-				continue
+			if s, ok := visibleSlot(img, j, m.itemOffsets[i]+img.Line, top, bottom, 0, m.width, "guildpost:"+p.ID); ok {
+				slots = append(slots, s)
 			}
-			slots = append(slots, InlineImageSlot{
-				URL:       img.URL,
-				Row:       abs - top,
-				ColIndent: 2,
-				MaxCols:   m.width - 4,
-				MaxRows:   inlineImageEncodeMaxRows,
-				Key:       fmt.Sprintf("guildpost:%s:%d", p.ID, j),
-			})
 		}
 	}
 	return slots

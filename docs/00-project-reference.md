@@ -39,6 +39,11 @@ cyber-tui/
 │   │   ├── client.go            # Firebase RTDB REST + SSE client
 │   │   ├── jwt.go               # JWT decode for RTDB project ID
 │   │   └── client_test.go       # RTDB client tests
+│   ├── player/
+│   │   ├── player.go            # mpv-backed player: JSON IPC client, queue, state
+│   │   ├── start_unix.go        # Starts mpv over a close-on-exec socketpair
+│   │   ├── start_windows.go     # Starts mpv over an inherited named-pipe handle (not tried on Windows)
+│   │   └── start_other.go       # Other systems: not supported
 │   ├── ssh/
 │   │   └── server.go            # SSH server (Wish)
 │   └── ui/
@@ -160,7 +165,7 @@ Defines the `Client` interface — the only type the UI layer imports from this 
 | Group | Methods |
 |---|---|
 | Auth | `Login(email, password)`, `LoginWithRefreshToken(token)`, `Logout()`, `ResendVerification(idToken)` |
-| Feed | `GetFeed(cursor)`, `CreatePost(content, title, slug, topics, isPublic, isNSFW)`, `GetPost(postID)`, `DeletePost(postID)`, `EditPost(postID, content, title, topics, isPublic, isNSFW)` |
+| Feed | `GetFeed(cursor)`, `GetJukebox(genre, cursor)`, `CreatePost(content, title, slug, topics, isPublic, isNSFW)`, `GetPost(postID)`, `DeletePost(postID)`, `EditPost(postID, content, title, topics, isPublic, isNSFW)` |
 | Thread watching | `GetWatches(cursor)`, `WatchPost(postID)`, `UnwatchPost(postID)` |
 | Replies | `GetPostReplies(postID)`, `GetReply(replyID)`, `CreateReply(postID, content, parentReplyID)`, `DeleteReply(replyID)`, `EditReply(replyID, content)` |
 | Profile | `GetOwnProfile()`, `GetProfile(username)`, `UpdateProfile(update)` |
@@ -187,7 +192,8 @@ Production REST HTTP client. Exported type: `HTTPClient`.
 | Identifier | Kind | Purpose |
 |---|---|---|
 | `HTTPClient` | struct | HTTP client with baseURL, tokens, rtdbClient, debug flag |
-| `APIError` | struct | Typed API error with Code, Message, Status |
+| `APIError` | struct | Typed API error with Code, Message, Status, and Account (set when the error is the caller's own account state; such errors match `ErrUnauthorized`) |
+| `AccountBlocked(err)` | func | Reports a banned, deleted or deletion-pending account (API v0.9.7 403s) |
 | `ErrUnauthorized` | var | Sentinel for 401 responses |
 | `ErrRateLimited` | var | Sentinel for 429 responses |
 | `NewHTTPClient(baseURL)` | func | Production constructor |
@@ -300,6 +306,33 @@ SSH mode is experimental and unauthenticated; startup warns accordingly. The SSH
 
 ---
 
+### `internal/player`
+
+Plays Jukebox tracks through a background `mpv`, controlled over its JSON
+IPC. `New()` finds mpv on PATH on the first `Play`; mpv runs with
+`--input-ipc-client=fd://3` on a close-on-exec socketpair (Windows:
+`handle://N`, the client end of an owner-only named pipe), so there is no
+socket file and mpv quits when the TUI exits or is killed. One reader
+goroutine turns mpv events into `State`; `Changes()` is a size-1 channel
+that signals a new state.
+
+| Symbol | Purpose |
+|---|---|
+| `Play(tracks, start)` | Replace the queue with the allowed tracks and play `start` |
+| `Append(tracks)` | Add tracks to the queue (the App's own page fetches) |
+| `TogglePause`, `Next`, `Prev`, `Volume(delta)`, `Stop`, `Close` | Controls |
+| `State()` | Snapshot for the bar: track, position, duration, pause, volume, queue index and length, last error |
+| `Allowed(track)` | Only YouTube hosts and `latex.gg` |
+| `ErrNotFound`, `ErrUnsupported`, `ErrNotAllowed`, `YtdlMissing` | Errors and the yt-dlp-missing message |
+
+End-of-track events for an earlier track are ignored (matched on
+`playlist_entry_id`), a stream that plays nothing is retried once, and
+playback stops when yt-dlp is missing or after 3 failed tracks in a row.
+Not used over SSH. See `docs/63-jukebox.md`, "Playback", and
+`docs/plan-mpv-player.md`.
+
+---
+
 ### `internal/ui`
 
 #### `app.go`
@@ -316,7 +349,7 @@ Root Bubble Tea model. Acts as the message hub and screen lifecycle manager.
 | `WithAutoLogin(email, password)` | method | Pre-fills credentials for programmatic login |
 | `WithSavedEmail(email)` | method | Pre-fills email field on login screen |
 
-**Screen enum values:** `screenLogin`, `screenFeed`, `screenChatrooms`, `screenCMail`, `screenProfile`, `screenPostDetail`, `screenNotifications`, `screenBookmarks`, `screenGuilds`, `screenTopics`, `screenJournal`, `screenSearch`, `screenSettings`, `screenGlobe`
+**Screen enum values:** `screenLogin`, `screenFeed`, `screenChatrooms`, `screenCMail`, `screenProfile`, `screenPostDetail`, `screenNotifications`, `screenBookmarks`, `screenGuilds`, `screenTopics`, `screenJournal`, `screenSearch`, `screenSettings`, `screenGlobe`, `screenJukebox`
 
 **Responsibilities:**
 
@@ -386,6 +419,7 @@ Home feed of posts from followed users.
 - `d` on the selected post (own posts only) shows a y/n confirmation overlay; on `y` emits `DeletePostMsg`
 - Dense/relaxed display modes; post content truncated to 4 lines in list view
 - Timezone-aware timestamps via `displayTime()`
+- The first audio attachment renders as a track block with its cover after the body text (`appendAttachments`, `internal/ui/screens/render.go`; shared with Guilds, Topics, Search and post detail; see `docs/63-jukebox.md`, "Track blocks in posts")
 - Every eligible inline image in a post's body renders inline (not just the first) when the InlineImages setting is on and a graphics protocol was detected (`VisibleInlineImages()`, `internal/ui/screens/inlineimage.go`) — see the `internal/ui/imgview` package section for protocol details and `docs/plan-inline-images-improvements.md` for the iTerm2/Sixel repaint workarounds this depends on
 
 Key types: `FeedModel`, `LoadMoreFeedMsg`, `RefreshFeedMsg`, `ShowPostMsg`, `ShowPostForReplyMsg`, `SubmitNewPostMsg` (Content, Title, Topics, IsPublic, IsNSFW), `SaveNewPostAsNoteMsg` (Content, Topics), `DeletePostMsg`  
@@ -553,7 +587,7 @@ Browse the guild directory, drill into threads, and view guild members.
 - Thread feed is a standard paginated post list; `m` opens the member list, `esc` returns to the guild list
 - Thread feed shows a membership hint bar (`J` to join, `L` to leave, `P` to promote an apprenticeship to badge) with y/n confirmation; `GetGuild` is fetched alongside the thread list to populate membership state (`role` is `""`, `"member"`, `"apprentice"`, or `"founder"`)
 - Member list is cursor-paginated oldest-joined first, mixing members and apprentices (role icon `◆`/`•`/`◇`); `enter` navigates to the member's profile, `esc` returns to the thread feed
-- Thread feed now supports inline images the same as Feed (`RenderPost(..., inlineImagesEnabled)`, `VisibleInlineImages()`)
+- Thread feed now supports inline images the same as Feed (`RenderPost(..., inlineImagesEnabled, imageSizeUncertain, revealCW)`, `VisibleInlineImages()` via `visibleSlot`)
 - Profile's Info tab shows an "Apprentice" row listing the viewed user's apprenticeships (fetched via `GetUserGuilds`, non-fatal on error)
 - Guild list icons stay text-only (`◆`/★/☆, `guildIcon()`/`isEmojiIcon()`, unchanged from before feature 48) — a real inline-image badge was attempted and reverted, since `Guild.Icon` values are confirmed live to be Unicode/CLDR emoji character names or an unidentified `dinkie-icons:` set, not a resolvable icon-library code. See `docs/48-badge-icons.md` and `docs/00-api-backlog.md`.
 
@@ -592,22 +626,44 @@ Key methods: `SetNotes(notes, cursor)`, `AppendNotes(notes, cursor)`, `PrependNo
 
 #### `search.go`
 
-Full-text search across users, posts, and replies — tab `search` (no number key; reached via the global `/` shortcut or `←`/`→` cycling). See `docs/34-search.md`.
+Full-text search across users, posts, and replies — tab `search` (reached via the global `/` shortcut or `←`/`→` cycling). See `docs/34-search.md`.
 
 - Three modes: query (text input) → preview (grouped, up to 8 hits per category) → type-list (one category, fully paginated). Results stay cached across mode changes.
 - `esc` peels back one level at a time — type-list → preview → query (focused) — and, from the query box (the outermost level; no result list is showing there, so there's nothing left to peel back), leaves Search entirely and returns to the screen `/` was pressed from (`App.searchReturn`, the same return-to-origin pattern as `profileReturn`/`postDetailReturn`). Also the escape hatch if a search request fails: `SetError` never changes the view, so this is otherwise the only way back to normal tab/quit navigation. `esc` always blurs the query box on its way out so a later arrival via tab-cycling (which doesn't call `FocusQuery`) never inherits a stuck focused state.
 - `j`/`k` navigate a flattened row list (section headers are not selectable); `enter` opens a hit or drills into a "see all" row.
 - User hits emit the shared `ShowUserProfileMsg`; post hits emit `ShowSearchPostMsg`; reply hits emit `ShowSearchReplyMsg{PostID, ReplyID}` (fetches the parent post, then scrolls to the reply — same mechanism as the Notifications reply deep-link).
-- Post hits support inline images the same as Feed (`RenderPost(..., inlineImagesEnabled)`, `VisibleInlineImages()`); user/reply hits never contribute a slot
+- Post hits support inline images the same as Feed (`RenderPost(..., inlineImagesEnabled, imageSizeUncertain, revealCW)`, `VisibleInlineImages()` via `visibleSlot`); user/reply hits never contribute a slot
 
 Key types: `SearchModel`, `SubmitSearchMsg`, `DrillSearchTypeMsg`, `LoadMoreSearchMsg`, `ShowSearchPostMsg`, `ShowSearchReplyMsg`, `LeaveSearchMsg`  
 Key methods: `SetPreview(preview, query)`, `SetTypeResults(hitType, posts, replies, users, cursor)`, `AppendTypeResults(...)`, `FocusQuery()`, `InputFocused()`, `IsInTypeList()`, `LastQuery()`
+
+#### `jukebox.go`
+
+Feed entries with an audio attachment (`GET /v1/posts?audio=1`, or
+`genre=<genre>`), tab `jukebox` between `circ` and `journal`, reached via
+`g k` or cycling. `f` opens an app-level genre prompt; pages carry their
+genre and stale ones are dropped. Hideable from Settings ("show jukebox
+tab"). Entries render as track cards (`renderJukeboxCard`, built from the
+`trackLayout`/`trackLines`/`trackBlock` pieces post cards share): cover,
+title, artist, genre and a meta line, no post content and no content
+warning; posts without audio are left out. `jukeboxCover` picks the
+attachment's `cover`, else the YouTube thumbnail, else the built-in note;
+cover slots set `InlineImageSlot.Cover` (scale up to fill, note
+placeholder on failure). No covers on Sixel without a known cell size
+(`SharedConfigMsg.ImageSizeUncertain`). `P` plays the selection and queues
+the rest; App takes the queue from `Tracks()`, `Genre()` and `NextCursor()`
+and filters its own later pages with `JukeboxTracks` (playback lives in
+`internal/ui/playback.go`). See `docs/63-jukebox.md`.
+
+Key types: `JukeboxModel`, `LoadJukeboxMsg`, `LoadMoreJukeboxMsg`, `OpenGenrePromptMsg`  
+Key methods: `SetFetching(genre)`, `SetPosts(genre, posts, cursor)`, `AppendPosts(genre, posts, cursor)`, `NeedsMore()`, `LoadMoreIfShort()`, `SelectedPostID()`, `Tracks()`, `Genre()`, `NextCursor()`, `GetFocusedURLs()`, `VisibleInlineImages()`  
+Key functions: `JukeboxTracks(posts, filterNSFW, mutedTopics)`
 
 #### `globe.go` / `globe_landmask.go`
 
 Rotating globe plotting the caller's own location plus a toggleable marker
 set for every guild they belong to (their guild plus up to five
-apprenticeships) — tab `globe`, no numeric alias (12th tab), reached via
+apprenticeships) — tab `globe`, reached via
 `g l` or cycling. See `docs/55-globe.md`.
 
 - Pure sphere-projection math (`sphereProject`/`markerScreenPos`/`landAt`) over
@@ -742,7 +798,7 @@ Fetches and displays images in the terminal using native graphics protocols (Kit
 
 **Encoders** (one file per protocol — `kitty.go`, `iterm2.go`, `sixel.go`): each takes `(img image.Image, maxCols, maxRows, cellPxW, cellPxH int, ..., allowUpscale bool)` and returns the ready-to-write escape sequence plus the computed display size in terminal columns/rows. `allowUpscale=false` (inline thumbnails) never upscales beyond the image's natural pixel size; `allowUpscale=true` (fullscreen modal only) lets the result exceed native size, resampled up via the same bilinear `downscaleToBox`. `cellPxW`/`cellPxH` (from `TerminalCellPixelSize`, run through `EffectiveCellPx` — `<= 0` falls back to an assumed 10×20px cell) matter most for iTerm2 — its `preserveAspectRatio=1` letterboxes against the terminal's real font metrics, so a wrong guess leaves visible blank space; Kitty instead stretches to exactly fill the given box, so a wrong guess there only mildly distorts. `EncodeKitty` additionally takes `placementID`: `0` for the fullscreen modal's anonymous mode (self-heals via a blunt `a=d,d=A` delete-all), non-zero for inline rendering's named placements (never blunt-deletes — see `DeleteKittyPlacement`, which targets exactly one placement). `EncodeSixel` has no terminal-side scale-to-fit, so it downscales/upscales in pixel space itself before encoding (256 colors, hardcoded — true for essentially every Sixel-capable terminal in practice).
 
-**Fetching** (`fetch.go`, `frames.go`): `Fetch(ctx, url) (image.Image, error)` and `FetchGIF(ctx, url) (*gif.GIF, error)` (PNG/JPEG/WebP/GIF), capped at 10 MiB response body and ~52 megapixels declared dimensions before decode (matching the API/RTDB client's response cap and guarding against a small file claiming huge dimensions). `GIFFrames(g) (frames, delays)` composites each frame into its own full-canvas RGBA image for the fullscreen modal's animation, bounded at 512 frames and 64M combined frame×width×height pixels.
+**Fetching** (`fetch.go`, `frames.go`, `builtin.go`): `Fetch(ctx, url) (image.Image, error)` and `FetchGIF(ctx, url) (*gif.GIF, error)` (PNG/JPEG/WebP/GIF), capped at 10 MiB response body and ~52 megapixels declared dimensions before decode (matching the API/RTDB client's response cap and guarding against a small file claiming huge dimensions). `GIFFrames(g) (frames, delays)` composites each frame into its own full-canvas RGBA image for the fullscreen modal's animation, bounded at 512 frames and 64M combined frame×width×height pixels. A status other than 200 returns `*HTTPStatusError{Code, Status}`. URLs starting `badge:` go to `FetchBadgeIcon`; URLs starting `builtin:` (`MusicNoteURL`, `MusicNoteGoneURL`) are drawn locally from SVG (Jukebox cover placeholders, 320x180).
 
 **Cell geometry** (`cellsize_unix.go` real impl via `TIOCGWINSZ`, `cellsize_windows.go` stub always returning `ok=false`): `TerminalCellPixelSize(fd int) (cellW, cellH int, ok bool)` — real terminal cell pixel size when available, used by all three encoders' `cellPxW`/`cellPxH` fallback logic above. `NativeCellBox(imgWidth, imgHeight, cellPxW, cellPxH int) (cols, rows int)` — the image's own 1:1-pixel size in cells (ceiling-divided per axis), used by the modal's scale math below.
 
@@ -791,6 +847,8 @@ Permissions: `0600` (owner read/write only)
 | `imageScale` | number | `0` (= `1.0`) | Multiplier on the fullscreen image modal's display size, relative to the image's own native (1:1 pixel) size — not the terminal window. Clamped to `[0.2, 2.0]`; upscaling past native resolution is allowed (only for the modal). Also live-adjustable with `+`/`-` while the modal is open (session-only, guaranteed at least a 1-cell step per press). See `docs/46-image-modal-scale.md` |
 | `hardBreakKey` | string | `""` (= `"alt+enter"`) | Key that inserts a line break: a markdown hard line break in post/reply compose, a plain newline in the cIRC/C-Mail compose box. It is one Bubble Tea key string with a ctrl, alt or shift modifier (e.g. `"ctrl+l"`). Validated by `screens.ValidateHardBreakKey`; an invalid value falls back to `alt+enter`. Editable from the Settings screen ("line break key", captured by keypress) |
 | `hideGlobeTab` | bool | `false` | Removes the Globe tab from the tab bar/nav sidebar, arrow-key cycling, and the `g l` leader chord. Editable from the Settings screen ("show globe tab", inverted) |
+| `hideJukeboxTab` | bool | `false` | Same for the Jukebox tab and `g k`. Editable from the Settings screen ("show jukebox tab", inverted) |
+| `noAudioPlayback` | bool | `false` | Turns in-app playback through mpv off: `P` opens the track in the browser and the player keys are not bound. Editable from the Settings screen ("play music in app" in the "media" group, inverted) |
 
 ---
 
@@ -830,29 +888,18 @@ All screens implement Bubble Tea's `Model` interface. `ComposeModel` is embedded
 
 ### Global
 
-Two navigation schemes reach the same 12 screens — pick whichever is faster
-for a given target. Both are derived from the single `menuTabs` slice in
-`internal/ui/layout.go`, so the numeric aliases and leader chords can never disagree
-about what a given key does.
+The leader key reaches all 13 screens. It is derived from the single
+`menuTabs` slice in `internal/ui/layout.go`, so it can never disagree with
+the tab bar.
 
-**Numeric aliases** — quick access to the first 9 screens by position on the
-tab bar:
-
-| Key | Action |
-|---|---|
-| `1` | Feed |
-| `2` | Notifications |
-| `3` | C-Mail (direct messages) |
-| `4` | CIRC (public chatrooms) |
-| `5` | Journal (private notes) |
-| `6` | Bookmarks |
-| `7` | Guilds |
-| `8` | Topics |
-| `9` | Profile |
+**Numeric aliases** are off (`numberKeysEnabled = false` in
+`internal/ui/layout_tabs.go`) since the Jukebox tab: they map by position,
+so inserting a tab shifts every number after it, and they never covered
+every tab. `screenForNumber` and its tests are kept so they can be switched
+back on.
 
 **Leader key** — `g` ("go to") arms a pending state; the very next keypress
-resolves against a mnemonic map to jump directly to any of the 12 screens,
-including Search, Settings, and Globe which have no numeric alias. An
+resolves against a mnemonic map to jump directly to any of the 13 screens. An
 unmapped follow-up key silently cancels the pending state rather than doing
 anything. The mnemonic letter is shown highlighted inline within each tab's
 label on the tab bar / nav sidebar as a hint:
@@ -863,7 +910,8 @@ label on the tab bar / nav sidebar as a hint:
 | `g n` | Notifications | `g p` | Profile |
 | `g m` | C-Mail | `g s` | Search |
 | `g i` | CIRC | `g e` | Settings |
-| `g j` | Journal | `g l` | Globe |
+| `g k` | Jukebox | `g l` | Globe |
+| `g j` | Journal | | |
 | `g b` | Bookmarks | | |
 | `g g` | Guilds | | |
 
@@ -899,6 +947,18 @@ Other global keys:
 | `ctrl+o` | Same as `o`, but reaches the handler even while a compose input is focused — the only way to open links in CIRC/C-Mail, since their input is focused for the entire detail view, not just a transient compose sub-mode |
 | `q` / `ctrl+c` | Quit |
 | `ctrl+q` | Same as `q`, but reaches the handler even while a compose input is focused (`ctrl+c` already worked as a hard escape hatch; `ctrl+q` matches the bare-key mnemonic) |
+
+Player keys, local mode with "play music in app" on, every tab except
+Login (see `docs/63-jukebox.md`, "Playback"):
+
+| Key | Action |
+|---|---|
+| `P` | Play the selected track: Jukebox (queues the rest), Feed, Post Detail. Guilds keeps `P` for promote |
+| `s` | Pause / resume |
+| `ctrl+y` | Same as `s`, but reaches the handler while a compose input is focused |
+| `S` | Stop and clear the queue |
+| `<` / `>` | Previous / next track |
+| `[` / `]` | Volume down / up by 5 |
 
 The `ctrl+`-prefixed rows above (`ctrl+q`, `ctrl+t`, `ctrl+←`/`ctrl+→`) exist specifically so CIRC/C-Mail's detail view — where the compose input holds focus for the screen's entire lifetime, not just a transient sub-mode — can still reach these global shortcuts; see `activeScreenHasFocusedInput()`'s exemption list in `app.go`.
 
@@ -942,6 +1002,7 @@ cycle), not a global shortcut.
 | `p` | View author's profile |
 | `c` | Start C-Mail conversation with post author |
 | `w` | Watch / unwatch the selected thread |
+| `P` | Play the selected post's track (that track only) |
 
 ### Post Detail
 
@@ -956,6 +1017,7 @@ cycle), not a global shortcut.
 | `c` | Start C-Mail conversation with focused author |
 | `w` | Watch / unwatch the thread (root post focused only; no-op on replies) |
 | `T` | Preview a theme detected in the post's body (root post focused only) — opens the theme editor prefilled from it; hint only shown when one is detected. See `docs/40-custom-themes.md`. |
+| `P` | Play the post's track (that track only; replies' tracks are not played) |
 | `esc` | Back to feed |
 
 ### Compose
@@ -1136,10 +1198,14 @@ Listed from `go.mod`. Only direct dependencies:
 | `github.com/charmbracelet/wish` | v1.4.7 | SSH server middleware wrapping Bubble Tea |
 | `github.com/mattn/go-sixel` | v0.0.12 | Sixel graphics protocol encoding (`internal/ui/imgview`) |
 | `github.com/muesli/cancelreader` | v0.2.2 | Cancelable stdin reads for the Sixel DA1 capability probe (`imgview.ProbeSixel`) |
-| `github.com/srwiley/oksvg` | v0.0.0-20221011165216-be6e8873101c | SVG parsing for badge icons (`imgview.FetchBadgeIcon`) — see `docs/48-badge-icons.md` |
+| `github.com/srwiley/oksvg` | v0.0.0-20221011165216-be6e8873101c | SVG parsing for badge icons (`imgview.FetchBadgeIcon`) and the built-in music note images (`imgview/builtin.go`) — see `docs/48-badge-icons.md` |
 | `github.com/srwiley/rasterx` | v0.0.0-20220730225603-2ab79fcdd4ef | SVG rasterization paired with oksvg above |
 | `golang.org/x/image` | v0.44.0 | WebP decoding and image scaling (`internal/ui/imgview`) |
 | `golang.org/x/term` | v0.44.0 | Raw terminal mode for the Sixel DA1 probe |
+
+Runtime programs, optional: `mpv` for in-app playback, and `yt-dlp` for its
+YouTube tracks. Neither is linked or needed to build; without mpv, tracks
+open in the browser.
 
 Several other direct dependencies (`goldmark` for markdown, `go-colorful`/`go-runewidth` for
 theming/rendering, etc.) predate this table's last update and aren't listed above — see

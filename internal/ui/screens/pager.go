@@ -43,19 +43,14 @@ func pageNav(delta, paneH, postH int, replyStarts, replyHeights []int, replyInde
 	}
 
 	// revealAbove scrolls the minimum amount to make an item visible when its
-	// top is hidden above the current viewport. Always aligns the item's own
-	// top to the viewport top, taller-than-pane or not — matching
-	// revealBelow's taller-than-pane case and, critically, actually doing
-	// what the name and this comment promise. A previous version
-	// bottom-aligned tall items here instead (mirroring a "continuous
-	// scroll" feel), which left an image reserved near an item's top
-	// permanently out of view the moment you scrolled back onto a
-	// taller-than-viewport post or thread — confirmed live and by
-	// TestPostDetail_VisibleInlineImages_SurvivesScrollAwayAndBack (a 100%
-	// reproducible bug, not a redraw/timing issue at all — see
-	// docs/plan-inline-images-improvements.md Round 4/13).
-	revealAbove := func(itemStart int) int {
-		return clamp(itemStart)
+	// top is hidden above the current viewport. A taller-than-pane item is
+	// bottom-aligned, mirroring revealBelow's top-align, so the user keeps
+	// scrolling up through it line by line instead of skipping its body.
+	revealAbove := func(itemStart, itemH int) int {
+		if itemH <= paneH {
+			return clamp(itemStart)
+		}
+		return clamp(itemStart + itemH - paneH)
 	}
 
 	if delta > 0 {
@@ -94,14 +89,12 @@ func pageNav(delta, paneH, postH int, replyStarts, replyHeights []int, replyInde
 				newScrollOffset = clamp(scrollOffset - 1)
 			} else {
 				newReplyIndex = replyIndex - 1
-				var prevStart int
-				if newReplyIndex == -1 {
-					prevStart = 0
-				} else {
-					prevStart = replyStarts[newReplyIndex]
+				prevStart, prevH := 0, postH
+				if newReplyIndex >= 0 {
+					prevStart, prevH = replyStarts[newReplyIndex], replyHeights[newReplyIndex]
 				}
 				if prevStart < scrollOffset {
-					newScrollOffset = revealAbove(prevStart)
+					newScrollOffset = revealAbove(prevStart, prevH)
 				}
 				// else: previous item's top is visible — keep scrollOffset
 			}

@@ -27,6 +27,9 @@ type Client interface {
 	// Feed — pass empty cursor for first page; use returned cursor for next page.
 	// Returns empty next-cursor when there are no more pages.
 	GetFeed(cursor string) ([]model.Post, string, error)
+	// GetJukebox lists feed entries with an audio attachment, optionally only
+	// one genre. Same paging as GetFeed.
+	GetJukebox(genre, cursor string) ([]model.Post, string, error)
 	// attachment, if non-nil, attaches an audio (YouTube) track — the only
 	// native attachment type the API still accepts on posts as of v0.8.7
 	// (type:"image" now returns 400; images are website-upload-only).

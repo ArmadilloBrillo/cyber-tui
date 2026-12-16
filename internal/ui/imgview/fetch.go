@@ -61,10 +61,20 @@ func openImageResponse(ctx context.Context, rawURL string) (*http.Response, erro
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, fmt.Errorf("imgview: server returned %s", resp.Status)
+		return nil, &HTTPStatusError{Code: resp.StatusCode, Status: resp.Status}
 	}
 	return resp, nil
 }
+
+// HTTPStatusError is returned when an image server answers with a status
+// other than 200, so callers can tell a gone image (404) from a transient
+// failure.
+type HTTPStatusError struct {
+	Code   int
+	Status string
+}
+
+func (e *HTTPStatusError) Error() string { return "imgview: server returned " + e.Status }
 
 // fetchBody downloads rawURL, capping the read at maxImageBytes.
 func fetchBody(ctx context.Context, rawURL string) ([]byte, error) {
@@ -88,6 +98,9 @@ func fetchBody(ctx context.Context, rawURL string) ([]byte, error) {
 func Fetch(ctx context.Context, rawURL string) (image.Image, error) {
 	if code, ok := strings.CutPrefix(rawURL, BadgeURLPrefix); ok {
 		return FetchBadgeIcon(ctx, code)
+	}
+	if name, ok := strings.CutPrefix(rawURL, BuiltinURLPrefix); ok {
+		return builtinImage(name)
 	}
 	body, err := fetchBody(ctx, rawURL)
 	if err != nil {

@@ -38,7 +38,7 @@ func (l TabsLayout) View(a *App) string {
 	content := lipgloss.NewStyle().Height(contentHeight).MaxHeight(contentHeight).Render(l.renderActiveScreen(a))
 	base := lipgloss.JoinVertical(lipgloss.Left,
 		l.renderTabBar(a),
-		l.renderFeedPendingBar(a),
+		l.renderSeparatorRow(a),
 		content,
 		l.renderBottomBar(a),
 	)
@@ -53,15 +53,21 @@ func (l TabsLayout) InlineImageSlots(a App) ([]screens.InlineImageSlot, int, int
 	return a.activeInlineImageSlots(), 3, 1, a.activeSelectionKey()
 }
 
+// numberKeysEnabled turns the "1"-"9" tab aliases on. Off since the Jukebox
+// tab: they map by position in menuTabs, so inserting a tab shifts every
+// number after it, and they never covered all tabs anyway. Kept switchable
+// rather than removed.
+const numberKeysEnabled = false
+
 // HandleNav processes navigation key presses for the tabs layout: the "1"-"9"
-// numeric aliases and left/right arrow tab cycling. The "g"+mnemonic leader
+// numeric aliases (when numberKeysEnabled) and left/right arrow tab cycling. The "g"+mnemonic leader
 // chords are handled globally in app.go's handleKeys, ahead of HandleNav,
 // since they apply identically regardless of which layout is active.
 func (l TabsLayout) HandleNav(msg tea.KeyMsg, a App) (App, tea.Cmd, bool) {
 	if a.active == screenLogin {
 		return a, nil, false
 	}
-	if s, ok := screenForNumber(msg.String()); ok {
+	if s, ok := screenForNumber(msg.String()); numberKeysEnabled && ok {
 		var cmd tea.Cmd
 		a, cmd = activateScreen(a, s)
 		return a, cmd, true
@@ -181,10 +187,36 @@ func (l TabsLayout) renderTabBar(a *App) string {
 	return tabs + spacer + logo
 }
 
-// renderFeedPendingBar fills the blank separator row below the tab bar with
-// the "N new entries" message while posts are staged from the background
-// feed poll. Hidden during an active refresh so it doesn't sit alongside the
-// viewport's own "fetching new posts..." message for that instant.
+// renderSeparatorRow fills the blank row below the tab bar: the feed's
+// "N new entries" label on the left and the player centred on the row. The
+// player moves right to clear the label, and gives way to it when the row is
+// too narrow for both.
+func (l TabsLayout) renderSeparatorRow(a *App) string {
+	label := l.renderFeedPendingBar(a)
+	if !a.playerState.Active {
+		return label
+	}
+	const gap, minBar = 2, 24
+	lw := lipgloss.Width(label)
+	avail := a.width
+	if lw > 0 {
+		avail -= lw + gap
+		if avail < minBar {
+			return label
+		}
+	}
+	bar := renderNowPlaying(a.playerState, a.queueGenre, avail)
+	start := (a.width - lipgloss.Width(bar)) / 2
+	if lw > 0 {
+		start = max(start, lw+gap)
+	}
+	return label + strings.Repeat(" ", max(0, start-lw)) + bar
+}
+
+// renderFeedPendingBar returns the "N new entries" message while posts are
+// staged from the background feed poll. Hidden during an active refresh so it
+// doesn't sit alongside the viewport's own "fetching new posts..." message
+// for that instant.
 func (l TabsLayout) renderFeedPendingBar(a *App) string {
 	if a.active != screenFeed || a.feed.IsRefreshing() {
 		return ""
@@ -217,6 +249,8 @@ func (l TabsLayout) renderActiveScreen(a *App) string {
 		return a.guilds.View()
 	case screenTopics:
 		return a.topics.View()
+	case screenJukebox:
+		return a.jukebox.View()
 	case screenJournal:
 		return a.journal.View()
 	case screenSearch:
@@ -345,6 +379,9 @@ func (l TabsLayout) screenHints(a *App) []hint {
 		if a.feed.CanEditSelected() {
 			hints = append(hints, hint{"e", "edit"})
 		}
+		if _, ok := a.feed.SelectedTrack(); ok && a.playerOn() {
+			hints = append(hints, hint{"P", "play"})
+		}
 		return append(hints, more)
 	case screenPostDetail:
 		if a.postDetail.ComposeActive() {
@@ -363,6 +400,9 @@ func (l TabsLayout) screenHints(a *App) []hint {
 		}
 		if a.postDetail.HasTheme() {
 			hints = append(hints, hint{"T", "try theme"})
+		}
+		if _, ok := a.postDetail.Track(); ok && a.playerOn() {
+			hints = append(hints, hint{"P", "play"})
 		}
 		return append(hints, hint{"esc", "back"}, more)
 	case screenProfile:
@@ -416,6 +456,11 @@ func (l TabsLayout) screenHints(a *App) []hint {
 			return []hint{{"↑↓", "navigate"}, {"enter", "open"}, {"esc", "back"}, more}
 		}
 		return []hint{{"↑↓", "navigate"}, {"enter", "browse"}, {"m", "mute"}, {"f", "filter"}, {"esc", "back"}, more}
+	case screenJukebox:
+		if !a.playerOn() {
+			return []hint{{"↑↓", "navigate"}, {"enter", "open"}, {"o", "open track"}, {"f", "genre"}, more}
+		}
+		return []hint{{"↑↓", "navigate"}, {"enter", "open"}, {"P", "play"}, {"o", "open track"}, {"f", "genre"}, more}
 	case screenSearch:
 		if a.search.InputFocused() {
 			return []hint{{"enter", "search"}}
@@ -550,10 +595,11 @@ func (l TabsLayout) helpLines(a App) []string {
 		return lipgloss.JoinHorizontal(lipgloss.Top, k, d.Render(desc))
 	}
 
-	globalRows := append([]string{
-		sectionStyle.Render("global"),
-		row("1-9", "feed · notifs · c-mail · circ · journal · bookmarks · guilds · topics · profile"),
-	}, leaderRows(a, row)...)
+	globalRows := []string{sectionStyle.Render("global")}
+	if numberKeysEnabled {
+		globalRows = append(globalRows, row("1-9", "feed · notifs · c-mail · circ · jukebox · journal · bookmarks · guilds · topics"))
+	}
+	globalRows = append(globalRows, leaderRows(a, row)...)
 	globalRows = append(globalRows,
 		row("← →", "cycle tabs"),
 		row("/", "search"),
@@ -568,6 +614,16 @@ func (l TabsLayout) helpLines(a App) []string {
 		row("ctrl+j", "attach song (circ, supporter)"),
 		row("q", "quit"),
 	)
+	if a.playerOn() {
+		globalRows = append(globalRows,
+			sectionStyle.Render("player"),
+			row("P", "play track (jukebox, feed, post detail; the jukebox queues the rest)"),
+			row("s / ctrl+y", "pause / resume"),
+			row("S", "stop"),
+			row("< >", "previous / next track"),
+			row("[ ]", "volume down / up"),
+		)
+	}
 	globalSection := lipgloss.JoinVertical(lipgloss.Left, globalRows...)
 
 	section := func(title string, extra ...string) string {
@@ -665,6 +721,8 @@ func (l TabsLayout) helpLines(a App) []string {
 		} else {
 			localSection = section("topics")
 		}
+	case screenJukebox:
+		localSection = section("jukebox", row("↑ at top", "refresh"))
 	case screenSearch:
 		if a.search.InputFocused() {
 			localSection = section("search")

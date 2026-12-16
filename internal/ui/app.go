@@ -8,6 +8,7 @@ import (
 	"image"
 	"math"
 	"math/rand"
+	"net/http"
 	neturl "net/url"
 	"os"
 	"sort"
@@ -21,6 +22,7 @@ import (
 	"github.com/ragnar/cyber-tui/internal/api"
 	"github.com/ragnar/cyber-tui/internal/config"
 	"github.com/ragnar/cyber-tui/internal/model"
+	"github.com/ragnar/cyber-tui/internal/player"
 	"github.com/ragnar/cyber-tui/internal/sanitize"
 	"github.com/ragnar/cyber-tui/internal/ui/imgview"
 	"github.com/ragnar/cyber-tui/internal/ui/markdown"
@@ -49,6 +51,7 @@ const (
 	screenJournal
 	screenSearch
 	screenGlobe
+	screenJukebox
 )
 
 // availableThemes is the ordered list of selectable themes shown in the picker.
@@ -195,7 +198,10 @@ type App struct {
 	// command via SetComposeValueMsg, the same mechanism ctrl+g's GIF
 	// attach uses — see applyAttachURL and submitSongPrompt.
 	songPromptOpen bool
-	songPrompt     screens.SongPromptModel
+	// genrePrompt filters the Jukebox by genre; opened with f on that tab.
+	genrePromptOpen bool
+	genrePrompt     screens.PathPromptModel
+	songPrompt      screens.SongPromptModel
 
 	// eventPrompt state: open with ctrl+e from any post compose panel (feed
 	// new post, post detail edit, guild new thread). See handleEventPromptKey.
@@ -430,6 +436,7 @@ type App struct {
 	bookmarks      screens.BookmarksModel
 	guilds         screens.GuildsModel
 	topics         screens.TopicsModel
+	jukebox        screens.JukeboxModel
 	journal        screens.JournalModel
 	search         screens.SearchModel
 	globe          screens.GlobeModel
@@ -493,6 +500,10 @@ type App struct {
 
 	// settings holds the user's preferences fetched from GET /v1/settings on login.
 	settings model.Settings
+	// settingsLoaded is set once GET /v1/settings succeeds this session. Until
+	// then settings holds zero values (or the previous account's), and saving
+	// them would reset every setting on the server.
+	settingsLoaded bool
 
 	// wanderLust is the local config value for wander mode. Defaults to false (off).
 	wanderLust bool
@@ -547,6 +558,13 @@ type App struct {
 	// true (tab shown) via NewApp; WithSavedPreferences overrides it from
 	// disk on launch.
 	showGlobeTab bool
+	// showJukeboxTab works like showGlobeTab, for the Jukebox tab
+	// (config.Config.HideJukeboxTab).
+	showJukeboxTab bool
+	// audioPlayback is the "play music in app" setting
+	// (config.Config.NoAudioPlayback, inverted). Off makes P open the track
+	// in the browser and hides the player keys.
+	audioPlayback bool
 	// focused / focusReported track terminal focus via tea.FocusMsg /
 	// tea.BlurMsg (enabled with tea.WithReportFocus). A desktop notification
 	// is suppressed only when we positively know the terminal is focused —
@@ -622,6 +640,22 @@ type App struct {
 	// or written to the host operator's config file.
 	ephemeral bool
 
+	// player plays Jukebox tracks through mpv; nil in SSH sessions, where
+	// audio would play on the host. playerState is its last snapshot, for
+	// the now-playing bar; playerErrSeq the last track error shown.
+	player        musicPlayer
+	playerState   player.State
+	playerErrSeq  int
+	playerWaiting bool // a waitPlayerCmd is outstanding
+
+	// The queue fetches its own Jukebox pages, apart from the tab, for the
+	// genre the Jukebox showed when P was pressed. queueGen drops pages
+	// fetched for an earlier queue.
+	queueGenre   string
+	queueCursor  string // next page; "" when there is none
+	queueLoading bool
+	queueGen     int
+
 	// bookmarkedPostIDs and bookmarkedReplyIDs track which posts/replies the current
 	// user has bookmarked, populated from the bookmarks list and kept in sync on
 	// create/delete. Used to show [★] indicators in feed, postdetail, and topics.
@@ -686,6 +720,8 @@ func NewApp(client api.Client) App {
 		loc:                time.UTC,
 		wanderLust:         false,
 		showGlobeTab:       true,
+		showJukeboxTab:     true,
+		audioPlayback:      true,
 		login:              screens.NewLoginModel(""),
 		feed:               screens.NewFeedModel(),
 		chatrooms:          screens.NewChatroomsModel("", client),
@@ -697,12 +733,14 @@ func NewApp(client api.Client) App {
 		bookmarks:          screens.NewBookmarksModel(),
 		guilds:             screens.NewGuildsModel(),
 		topics:             screens.NewTopicsModel(),
+		jukebox:            screens.NewJukeboxModel(),
 		journal:            screens.NewJournalModel(0),
 		search:             screens.NewSearchModel(),
 		globe:              screens.NewGlobeModel(),
 		pathPrompt:         screens.NewPathPromptModel(),
 		iconPicker:         screens.NewIconPickerModel(),
 		attachURLPrompt:    screens.NewPathPromptModel(),
+		genrePrompt:        screens.NewPathPromptModel(),
 		songPrompt:         screens.NewSongPromptModel(),
 		eventPrompt:        screens.NewEventPromptModel(),
 		keywordEditor:      screens.NewKeywordEditorModel(),
@@ -748,6 +786,8 @@ func (a App) WithSavedPreferences(s config.Config) App {
 	a.desktopNotifications = s.DesktopNotifications
 	a.keywordAlerts = s.KeywordAlerts
 	a.showGlobeTab = !s.HideGlobeTab
+	a.showJukeboxTab = !s.HideJukeboxTab
+	a.audioPlayback = !s.NoAudioPlayback
 	a.maxThreadDepth = s.GetMaxThreadDepth()
 	a.hardBreakKey = s.GetHardBreakKey()
 	a.revealContentWarnings = s.RevealContentWarnings
@@ -789,6 +829,12 @@ func (a App) WithGraphicsProtocol(proto imgview.GraphicsProtocol) App {
 // from the host operator's config file.
 func (a App) WithEphemeralSession() App {
 	a.ephemeral = true
+	return a
+}
+
+// WithPlayer sets the music player. Local mode only.
+func (a App) WithPlayer(p musicPlayer) App {
+	a.player = p
 	return a
 }
 
@@ -870,6 +916,16 @@ func (a *App) step(msg tea.Msg) tea.Cmd {
 		a.postDetail = a.postDetail.MarkAttendanceRequested()
 		cmd = tea.Batch(cmd, a.getAttendanceCmd(a.postDetail.PostID()))
 	}
+	// Also checked here: the list can turn short from a page load or from a
+	// filter setting arriving through broadcastConfig, which drops screen cmds.
+	var moreCmd tea.Cmd
+	switch {
+	case a.active == screenFeed && a.feed.NeedsMore():
+		a.feed, moreCmd = a.feed.LoadMoreIfShort()
+	case a.active == screenJukebox && a.jukebox.NeedsMore():
+		a.jukebox, moreCmd = a.jukebox.LoadMoreIfShort()
+	}
+	cmd = tea.Batch(cmd, moreCmd)
 	if a.active != prevActive {
 		// See screenSwitchedAt's doc comment (App struct) and
 		// inlineImageSwitchSettleDelay's — injectInlineImages uses this to
@@ -993,6 +1049,12 @@ func (a *App) updateInner(msg tea.Msg) (*App, tea.Cmd) {
 	if a2, cmd, ok := a.handleAuth(msg); ok {
 		return a2, cmd
 	}
+	switch m := msg.(type) {
+	case playerChangedMsg:
+		return a.handlePlayerChanged()
+	case queuePageMsg:
+		return a.handleQueuePage(m)
+	}
 	if a2, cmd, ok := a.handleFeed(msg); ok {
 		return a2, cmd
 	}
@@ -1081,6 +1143,7 @@ func (a App) updateAll(msg tea.Msg) App {
 	a.bookmarks, _ = a.bookmarks.Update(msg)
 	a.guilds, _ = a.guilds.Update(msg)
 	a.topics, _ = a.topics.Update(msg)
+	a.jukebox, _ = a.jukebox.Update(msg)
 	a.journal, _ = a.journal.Update(msg)
 	a.search, _ = a.search.Update(msg)
 	a.globe, _ = a.globe.Update(msg)
@@ -1091,7 +1154,7 @@ func (a App) updateAll(msg tea.Msg) App {
 // Call this whenever loc, relaxed, or dimensions change outside of a
 // WindowSizeMsg (e.g. after login, timezone change, or density toggle).
 func (a *App) broadcastConfig() {
-	msg := screens.SharedConfigMsg{Width: a.layout.ContentWidth(a.width), Height: a.height, Loc: a.loc, Relaxed: a.relaxed, Settings: a.settings, WanderLust: a.wanderLust, FeedManualRefreshOnly: a.feedManualRefreshOnly, TypingIndicatorsEnabled: a.typingIndicatorsEnabled, DesktopNotifications: a.desktopNotifications, KeywordAlerts: a.keywordAlerts, ShowGlobeTab: a.showGlobeTab, MaxThreadDepth: a.maxThreadDepth, Timezone: a.timezone, ImageViewer: a.imageViewer, GraphicsProtocol: a.graphicsProtocolName, InlineImages: a.inlineImages, InlineImagesEnabled: a.canInlineImages(), Dithering: a.dithering, OwnGuildSlug: a.currentUser.GuildSlug, OwnApprenticeSlugs: a.ownApprenticeSlugs, HardBreakKey: a.hardBreakKey, RevealContentWarnings: a.revealContentWarnings, DebugLog: a.debugLog, ConfirmExit: a.confirmExit}
+	msg := screens.SharedConfigMsg{Width: a.layout.ContentWidth(a.width), Height: a.height, Loc: a.loc, Relaxed: a.relaxed, Settings: a.settings, WanderLust: a.wanderLust, FeedManualRefreshOnly: a.feedManualRefreshOnly, TypingIndicatorsEnabled: a.typingIndicatorsEnabled, DesktopNotifications: a.desktopNotifications, KeywordAlerts: a.keywordAlerts, ShowGlobeTab: a.showGlobeTab, ShowJukeboxTab: a.showJukeboxTab, AudioPlayback: a.audioPlayback, MaxThreadDepth: a.maxThreadDepth, Timezone: a.timezone, ImageViewer: a.imageViewer, GraphicsProtocol: a.graphicsProtocolName, InlineImages: a.inlineImages, InlineImagesEnabled: a.canInlineImages(), ImageSizeUncertain: a.imageSizeUncertain(), Dithering: a.dithering, OwnGuildSlug: a.currentUser.GuildSlug, OwnApprenticeSlugs: a.ownApprenticeSlugs, HardBreakKey: a.hardBreakKey, RevealContentWarnings: a.revealContentWarnings, DebugLog: a.debugLog, ConfirmExit: a.confirmExit}
 	*a = a.updateAll(msg)
 }
 
@@ -1176,6 +1239,10 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 		model, cmd := a.handleSongPromptKey(m)
 		return ptrTo(model.(App)), cmd, true
 	}
+	if a.genrePromptOpen {
+		model, cmd := a.handleGenrePromptKey(m)
+		return ptrTo(model.(App)), cmd, true
+	}
 	if a.eventPromptOpen {
 		model, cmd := a.handleEventPromptKey(m)
 		return ptrTo(model.(App)), cmd, true
@@ -1221,7 +1288,7 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 				(a.active == screenCMail && a.cmail.ComposeEmpty()))
 		switch {
 		case m.String() == "ctrl+o", m.String() == "ctrl+q", m.String() == "ctrl+t",
-			m.String() == "ctrl+]", m.String() == "ctrl+g", m.String() == "ctrl+j", m.String() == "ctrl+e", m.String() == "ctrl+left", m.String() == "ctrl+right", bareArrowEscapesEmptyCompose:
+			m.String() == "ctrl+]", m.String() == "ctrl+g", m.String() == "ctrl+j", m.String() == "ctrl+e", m.String() == "ctrl+left", m.String() == "ctrl+right", m.String() == "ctrl+y", bareArrowEscapesEmptyCompose:
 			// fall through to the global switch below
 		default:
 			return a, nil, false // fall through to delegateUpdate
@@ -1233,7 +1300,7 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 	if a.leaderPending {
 		a.leaderPending = false
 		if a.active != screenLogin {
-			if s, ok := screenForMnemonic(m.String()); ok && (s != screenGlobe || a.showGlobeTab) {
+			if s, ok := screenForMnemonic(m.String()); ok && !tabHidden(a, s) {
 				var cmd tea.Cmd
 				*a, cmd = activateScreen(*a, s)
 				if s == screenSearch {
@@ -1364,6 +1431,31 @@ func (a *App) handleKeys(msg tea.Msg) (*App, tea.Cmd, bool) {
 			a.search = a.search.FocusQuery()
 			return a, nil, true
 		}
+	case "P":
+		// Guilds uses P for promote, so only these screens.
+		if a.active == screenJukebox || a.active == screenFeed || a.active == screenPostDetail {
+			if a2, cmd, ok := a.playSelectedTrack(); ok {
+				return a2, cmd, true
+			}
+		}
+	case "s", "ctrl+y", "S", ">", "<", "]", "[":
+		if a.playerOn() && a.active != screenLogin {
+			switch m.String() {
+			case "s", "ctrl+y":
+				a.player.TogglePause()
+			case "S":
+				a.player.Stop()
+			case ">":
+				a.player.Next()
+			case "<":
+				a.player.Prev()
+			case "]":
+				a.player.Volume(5)
+			case "[":
+				a.player.Volume(-5)
+			}
+			return a, nil, true
+		}
 	case "ctrl+c":
 		return a, tea.Quit, true
 	case "ctrl+q":
@@ -1427,6 +1519,21 @@ func (a *App) handleFeed(msg tea.Msg) (*App, tea.Cmd, bool) {
 		return a, a.loadFeedCmd(), true
 	case screens.LoadMoreFeedMsg:
 		return a, a.loadFeedPageCmd(msg.Cursor), true
+	case screens.LoadJukeboxMsg:
+		return a, a.loadJukeboxCmd(msg.Genre), true
+	case screens.LoadMoreJukeboxMsg:
+		return a, a.loadJukeboxPageCmd(msg.Genre, msg.Cursor), true
+	case jukeboxLoadedMsg:
+		a.jukebox = a.jukebox.SetPosts(msg.genre, msg.posts, msg.cursor)
+		return a, nil, true
+	case jukeboxPageMsg:
+		a.jukebox = a.jukebox.AppendPosts(msg.genre, msg.posts, msg.cursor)
+		return a, nil, true
+	case screens.OpenGenrePromptMsg:
+		a.genrePromptOpen = true
+		var cmd tea.Cmd
+		a.genrePrompt, cmd = a.genrePrompt.Open("filter jukebox by genre (empty for all)", msg.Genre)
+		return a, cmd, true
 	case screens.ShowPostMsg:
 		a.postDetailReturn = a.active
 		a.active = screenPostDetail
@@ -1610,7 +1717,7 @@ func (a *App) handlePostDetail(msg tea.Msg) (*App, tea.Cmd, bool) {
 				return a, notifyCmd, true
 			}
 			return a, tea.Batch(notifyCmd, a.getAttendanceCmd(msg.postID)), true
-		case isAPIErr && apiErr.Status == 403:
+		case isAPIErr && apiErr.Status == 403 && apiErr.Account == "":
 			*a, notifyCmd = a.notify(notifyError, "can't attend — the author has blocked you")
 			return a, notifyCmd, true
 		}
@@ -2022,6 +2129,7 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case settingsLoadedMsg:
 		a.settings = msg.settings
+		a.settingsLoaded = true
 		a.mutedTopicsSaved = msg.settings.MutedTopics // rollback baseline for Topics-tab mute/unmute
 		a.settingsScreen = a.settingsScreen.SetSettings(msg.settings)
 		a.broadcastConfig()
@@ -2033,6 +2141,9 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 		return a, nil, true
 
 	case screens.SaveSettingsMsg:
+		if msg.RemoteChanged && !a.settingsLoaded {
+			return a, func() tea.Msg { return notifyMsg{level: notifyError, text: errSettingsNotLoaded.Error()} }, true
+		}
 		s := msg.Settings
 		p := msg.Prefs
 		a.settingsSaveSeq++
@@ -2074,6 +2185,11 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 		a.desktopNotifications = p.DesktopNotifications
 		a.keywordAlerts = p.KeywordAlerts
 		a.showGlobeTab = p.ShowGlobeTab
+		a.showJukeboxTab = p.ShowJukeboxTab
+		if !p.AudioPlayback && a.player != nil {
+			a.player.Stop()
+		}
+		a.audioPlayback = p.AudioPlayback
 		a.maxThreadDepth = p.MaxThreadDepth
 		a.timezone = p.Timezone
 		a.imageViewer = p.ImageViewer
@@ -2131,6 +2247,8 @@ func (a *App) handleSettings(msg tea.Msg) (*App, tea.Cmd, bool) {
 				cfg.DesktopNotifications = p.DesktopNotifications
 				cfg.KeywordAlerts = p.KeywordAlerts
 				cfg.HideGlobeTab = !p.ShowGlobeTab
+				cfg.HideJukeboxTab = !p.ShowJukeboxTab
+				cfg.NoAudioPlayback = !p.AudioPlayback
 				cfg.MaxThreadDepth = p.MaxThreadDepth
 				cfg.Timezone = p.Timezone
 				cfg.ImageViewer = p.ImageViewer
@@ -2774,6 +2892,9 @@ func (a *App) handleTopics(msg tea.Msg) (*App, tea.Cmd, bool) {
 		if msg.seq != a.mutedTopicsSaveSeq {
 			return a, nil, true // superseded by a newer toggle
 		}
+		if !a.settingsLoaded {
+			return a, func() tea.Msg { return mutedTopicsSaveResultMsg{err: errSettingsNotLoaded} }, true
+		}
 		s := a.settings
 		attempted := append([]string(nil), s.MutedTopics...)
 		return a, func() tea.Msg {
@@ -3053,12 +3174,18 @@ func (a *App) handleUnauthorized(msg tea.Msg) (*App, tea.Cmd, bool) {
 	default:
 		return a, nil, false
 	}
-	if !errors.Is(err, api.ErrUnauthorized) || a.active == screenLogin {
+	if !errors.Is(err, api.ErrUnauthorized) {
 		return a, nil, false
+	}
+	if a.active == screenLogin {
+		// A request still in flight at sign-out; its notification would only
+		// show after the next login.
+		return a, nil, true
 	}
 
 	_ = a.client.Logout()
 	a.tokens = model.Tokens{}
+	a.settingsLoaded = false
 	a.cmail = a.cmail.CancelUserConvsSubscription()
 	a.cmail = a.cmail.CancelSubscription()
 	a.chatrooms = a.chatrooms.CancelSubscription()
@@ -3068,13 +3195,21 @@ func (a *App) handleUnauthorized(msg tea.Msg) (*App, tea.Cmd, bool) {
 	// this no longer matches, they drop themselves on their next fire
 	// instead of rescheduling — see sessionGen's doc comment.
 	a.sessionGen++
+	if a.player != nil {
+		a.player.Stop()
+	}
 
 	a.active = screenLogin
 	a.login = screens.NewLoginModel(a.currentUser.Email)
 
-	var cmd tea.Cmd
-	*a, cmd = a.notify(notifyWarn, "session expired — please log in again")
-	return a, cmd, true
+	// The login screen draws only itself, not the notification banner, so
+	// the reason goes into its error line.
+	reason := "session expired — please log in again"
+	if _, ok := api.AccountBlocked(err); ok {
+		reason = friendlyErr(err)
+	}
+	a.login, _ = a.login.Update(screens.LoginErrMsg{Err: errors.New(reason)})
+	return a, nil, true
 }
 
 func (a *App) handleErr(msg tea.Msg) (*App, tea.Cmd, bool) {
@@ -3101,6 +3236,8 @@ func (a *App) handleErr(msg tea.Msg) (*App, tea.Cmd, bool) {
 		a.guilds = a.guilds.SetError(m.err)
 	case screenTopics:
 		a.topics = a.topics.SetError(m.err)
+	case screenJukebox:
+		a.jukebox = a.jukebox.SetError(m.err)
 	case screenJournal:
 		a.journal = a.journal.SetError(m.err)
 	case screenSearch:
@@ -3116,9 +3253,20 @@ func (a *App) handleErr(msg tea.Msg) (*App, tea.Cmd, bool) {
 	return a, cmd, true
 }
 
+var errSettingsNotLoaded = errors.New("settings haven't loaded yet, try again in a moment")
+
+var accountBlockedText = map[api.AccountState]string{
+	api.AccountBanned:          "This account is banned or disabled.",
+	api.AccountDeleted:         "This account has been deleted.",
+	api.AccountDeletionPending: "Couldn't cancel the pending account deletion. Try again, or sign in on the website.",
+}
+
 // friendlyErr converts an API error into human-facing banner text, softening the
 // raw "API error NOT_FOUND (404): …" wording for the common deleted-resource case.
 func friendlyErr(err error) string {
+	if state, ok := api.AccountBlocked(err); ok {
+		return accountBlockedText[state]
+	}
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) {
 		switch {
@@ -3306,6 +3454,7 @@ func (a *App) refreshViewports() {
 	a.notifications, _ = a.notifications.Update(msg)
 	a.bookmarks, _ = a.bookmarks.Update(msg)
 	a.topics, _ = a.topics.Update(msg)
+	a.jukebox, _ = a.jukebox.Update(msg)
 	a.guilds, _ = a.guilds.Update(msg)
 	a.journal, _ = a.journal.Update(msg)
 }
@@ -3376,6 +3525,8 @@ func (a App) getFocusedURLs() []string {
 		p = a.guilds
 	case screenTopics:
 		p = a.topics
+	case screenJukebox:
+		p = a.jukebox
 	case screenJournal:
 		p = a.journal
 	case screenChatrooms:
@@ -3545,6 +3696,16 @@ func (a *App) canInlineImages() bool {
 		a.imageViewer != "browser"
 }
 
+// imageSizeUncertain reports whether Sixel images would be sized from the
+// assumed cell size (imgview.EffectiveCellPx) and so could overflow their box.
+func (a *App) imageSizeUncertain() bool {
+	if a.graphicsProtocol != imgview.ProtocolSixel {
+		return false
+	}
+	_, _, ok := imgview.TerminalCellPixelSize(int(os.Stdout.Fd()))
+	return !ok
+}
+
 // ditheringEnabled reports whether images encoded for the terminal should
 // have the RasterImage-style duotone dither effect applied (see Dither):
 // the user's Dithering preference is on, gated by the same imageViewer
@@ -3589,6 +3750,8 @@ func (a App) activeInlineImageSlots() []screens.InlineImageSlot {
 		return a.search.VisibleInlineImages()
 	case screenTopics:
 		return a.topics.VisibleInlineImages()
+	case screenJukebox:
+		return a.jukebox.VisibleInlineImages()
 	case screenGuilds:
 		return a.guilds.VisibleInlineImages()
 	case screenCMail:
@@ -3637,6 +3800,8 @@ func (a App) activeSelectionKey() string {
 		return a.search.SelectedPostID()
 	case screenTopics:
 		return a.topics.SelectedPostID()
+	case screenJukebox:
+		return a.jukebox.SelectedPostID()
 	case screenGuilds:
 		return a.guilds.SelectedPostID()
 	case screenCMail:
@@ -3979,7 +4144,11 @@ func (a *App) syncInlineImages() tea.Cmd {
 		key := inlineImageCacheKey(slot, a.graphicsProtocol, ditherOpts)
 		if _, cached := a.inlineImageCache[key]; cached {
 			a.touchInlineImageCache(key)
-			continue
+			// A cached placeholder for a failed fetch is retried once the
+			// cooldown lapses (InlineImageSlot.Cover).
+			if failedAt, failed := a.inlineImageFailedAt[key]; !failed || time.Since(failedAt) < inlineImageFailureCooldown {
+				continue
+			}
 		}
 		if a.inlineImageFetching[key] {
 			continue
@@ -4029,30 +4198,46 @@ func (a App) fetchInlineImageCmd(slot screens.InlineImageSlot, key string, place
 	maxCols, maxRows := slot.MaxCols, slot.MaxRows
 	url := slot.URL
 	slotKey := slot.Key
+	cover := slot.Cover
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		img, err := imgview.Fetch(ctx, url)
+		// fetchErr is reported alongside a placeholder so the slot is retried
+		// after the cooldown; a 404 is final, so its struck note is not.
+		var fetchErr error
 		if err != nil {
-			return inlineImageFetchedMsg{key: key, err: err}
+			if !cover {
+				return inlineImageFetchedMsg{key: key, err: err}
+			}
+			note := imgview.MusicNoteURL
+			var statusErr *imgview.HTTPStatusError
+			if errors.As(err, &statusErr) && statusErr.Code == http.StatusNotFound {
+				note = imgview.MusicNoteGoneURL
+			} else {
+				fetchErr = err
+			}
+			if img, err = imgview.Fetch(ctx, note); err != nil {
+				return inlineImageFetchedMsg{key: key, err: err}
+			}
 		}
 		var encoded string
 		var rows int
 		cellW, cellH, _ := imgview.TerminalCellPixelSize(int(os.Stdout.Fd()))
 		switch proto {
 		case imgview.ProtocolITerm2:
-			encoded, _, rows, err = imgview.EncodeITerm2(img, maxCols, maxRows, cellW, cellH, false, ditherOpts)
+			encoded, _, rows, err = imgview.EncodeITerm2(img, maxCols, maxRows, cellW, cellH, cover, ditherOpts)
 		case imgview.ProtocolSixel:
-			encoded, _, rows, err = imgview.EncodeSixel(img, maxCols, maxRows, cellW, cellH, false, ditherOpts)
+			encoded, _, rows, err = imgview.EncodeSixel(img, maxCols, maxRows, cellW, cellH, cover, ditherOpts)
 		case imgview.ProtocolKitty:
-			encoded, _, rows, err = imgview.EncodeKitty(img, maxCols, maxRows, cellW, cellH, placementID, false, ditherOpts)
+			encoded, _, rows, err = imgview.EncodeKitty(img, maxCols, maxRows, cellW, cellH, placementID, cover, ditherOpts)
 		default:
 			err = fmt.Errorf("inline images: unsupported protocol %v", proto)
 		}
 		if err != nil {
 			return inlineImageFetchedMsg{key: key, err: err}
 		}
-		return inlineImageFetchedMsg{key: key, slotKey: slotKey, rows: rows, encoded: encoded}
+		return inlineImageFetchedMsg{key: key, slotKey: slotKey, rows: rows, encoded: encoded, err: fetchErr}
 	}
 }
 
@@ -4092,9 +4277,13 @@ func (a *App) handleInlineImageFetched(msg tea.Msg) (*App, tea.Cmd, bool) {
 			a.inlineImageFailedAt = make(map[string]time.Time)
 		}
 		a.inlineImageFailedAt[m.key] = time.Now()
+	} else {
+		delete(a.inlineImageFailedAt, m.key)
+	}
+	// A failed fetch can still carry a placeholder (InlineImageSlot.Cover).
+	if m.encoded == "" {
 		return a, nil, true
 	}
-	delete(a.inlineImageFailedAt, m.key)
 	*a = a.cacheInlineImage(m.key, m.encoded)
 	*a = a.recordInlineImageRealRows(m.slotKey, m.rows)
 	return a, nil, true
@@ -4852,10 +5041,15 @@ type loginSuccessMsg struct {
 // itself succeeds regardless of verification status (per the API docs, an
 // idToken is required to call resend-verification, which only makes sense
 // if login itself didn't already block on this) — the 403 shows up on the
-// profile fetch that follows.
+// profile fetch that follows. A banned or deleted account gets its friendly
+// text, since the login screen prints Err as is. idToken is "" when login or
+// refresh itself failed; there is then nothing to resend with.
 func loginErrMsgFor(err error, idToken string) screens.LoginErrMsg {
+	if _, ok := api.AccountBlocked(err); ok {
+		return screens.LoginErrMsg{Err: errors.New(friendlyErr(err))}
+	}
 	var apiErr *api.APIError
-	if errors.As(err, &apiErr) && apiErr.Code == "EMAIL_NOT_VERIFIED" {
+	if idToken != "" && errors.As(err, &apiErr) && apiErr.Code == "EMAIL_NOT_VERIFIED" {
 		return screens.LoginErrMsg{Err: err, EmailNotVerified: true, IDToken: idToken}
 	}
 	return screens.LoginErrMsg{Err: err}
@@ -4876,7 +5070,7 @@ func (a *App) loginCmd(email, password string) tea.Cmd {
 	return func() tea.Msg {
 		tokens, err := a.client.Login(email, password)
 		if err != nil {
-			return screens.LoginErrMsg{Err: err}
+			return loginErrMsgFor(err, "")
 		}
 		// Initialise the RTDB client using the URL returned by the API (best effort).
 		if hc, ok := a.client.(*api.HTTPClient); ok {
@@ -4912,17 +5106,25 @@ func (a *App) loginCmd(email, password string) tea.Cmd {
 // to the login screen by returning a LoginErrMsg.
 func (a *App) tokenLoginCmd(refreshToken string) tea.Cmd {
 	relaxed := a.relaxed
+	// A banned or deleted account would fail the same way on every launch,
+	// so its saved refresh token is dropped.
+	fail := func(err error, idToken string) tea.Msg {
+		if _, ok := api.AccountBlocked(err); ok {
+			a.saveConfig(func(cfg *config.Config) { cfg.RefreshToken = "" })
+		}
+		return loginErrMsgFor(err, idToken)
+	}
 	return func() tea.Msg {
 		tokens, err := a.client.LoginWithRefreshToken(refreshToken)
 		if err != nil {
-			return screens.LoginErrMsg{Err: err}
+			return fail(err, "")
 		}
 		if hc, ok := a.client.(*api.HTTPClient); ok {
 			_ = hc.InitRTDB(tokens.IDToken, tokens.RTDBUrl)
 		}
 		user, err := a.client.GetOwnProfile()
 		if err != nil {
-			return loginErrMsgFor(err, tokens.IDToken)
+			return fail(err, tokens.IDToken)
 		}
 		if hc, ok := a.client.(*api.HTTPClient); ok {
 			hc.SetCurrentUID(user.ID)
@@ -5416,10 +5618,14 @@ func (a *App) loadFeedCmd() tea.Cmd {
 
 // fetchFeedPeekCmd fetches the newest page of the feed for the background
 // poll to diff against the currently loaded posts. Errors are swallowed
-// (nil msg) — a missed poll just tries again on the next tick.
+// (nil msg), so a missed poll just tries again on the next tick, except one
+// that ends the session.
 func (a *App) fetchFeedPeekCmd() tea.Cmd {
 	return func() tea.Msg {
 		posts, _, err := a.client.GetFeed("")
+		if errors.Is(err, api.ErrUnauthorized) {
+			return actionErrMsg{err} // idle users are only signed out through the polls
+		}
 		if err != nil {
 			return nil
 		}
@@ -5756,7 +5962,7 @@ func (a *App) createReplyCmd(postID, content, parentReplyID string, audioAttachm
 			// The 'r' guard should prevent this; a 403 means an endpoint
 			// returned the post without repliesDisabled.
 			var apiErr *api.APIError
-			if errors.As(err, &apiErr) && apiErr.Status == 403 {
+			if errors.As(err, &apiErr) && apiErr.Status == 403 && apiErr.Account == "" {
 				return notifyMsg{level: notifyError, text: "replies are disabled on this post"}
 			}
 			return actionErrMsg{err}
@@ -5964,7 +6170,7 @@ func (a *App) handleNotifications(msg tea.Msg) (*App, tea.Cmd, bool) {
 	case feedPeekMsg:
 		a.feed = a.feed.SetPendingNew(msg.posts)
 		var cmd tea.Cmd
-		*a, cmd = a.scanPeekedPostsForKeywords(msg.posts)
+		*a, cmd = a.scanPeekedPostsForKeywords(a.feed.VisibleOf(msg.posts))
 		return a, cmd, true
 	}
 	return a, nil, false
@@ -6341,6 +6547,60 @@ func (a *App) loadMoreTopicsCmd(cursor string) tea.Cmd {
 		}
 		return topicsPageMsg{topics: topics, cursor: nextCursor}
 	}
+}
+
+// jukeboxLoadedMsg and jukeboxPageMsg carry the genre they were fetched for,
+// so a page that lands after the filter changed is dropped (JukeboxModel.SetPosts).
+type jukeboxLoadedMsg struct {
+	genre  string
+	posts  []model.Post
+	cursor string
+}
+
+type jukeboxPageMsg struct {
+	genre  string
+	posts  []model.Post
+	cursor string
+}
+
+func (a *App) loadJukeboxCmd(genre string) tea.Cmd {
+	return func() tea.Msg {
+		posts, cursor, err := a.client.GetJukebox(genre, "")
+		if err != nil {
+			return errMsg{err}
+		}
+		return jukeboxLoadedMsg{genre: genre, posts: posts, cursor: cursor}
+	}
+}
+
+func (a *App) loadJukeboxPageCmd(genre, cursor string) tea.Cmd {
+	return func() tea.Msg {
+		posts, next, err := a.client.GetJukebox(genre, cursor)
+		if err != nil {
+			return errMsg{err}
+		}
+		return jukeboxPageMsg{genre: genre, posts: posts, cursor: next}
+	}
+}
+
+// handleGenrePromptKey handles keys while the Jukebox genre prompt is open.
+// Enter and esc are handled here rather than through PathPromptSubmitMsg,
+// which the theme export/import prompt already claims (see
+// handleAttachURLPromptKey).
+func (a App) handleGenrePromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		a.genrePromptOpen = false
+		return a, nil
+	case "enter":
+		a.genrePromptOpen = false
+		genre := strings.TrimSpace(a.genrePrompt.Value())
+		a.jukebox = a.jukebox.SetFetching(genre)
+		return a, a.loadJukeboxCmd(genre)
+	}
+	var cmd tea.Cmd
+	a.genrePrompt, cmd = a.genrePrompt.Update(msg)
+	return a, cmd
 }
 
 func (a *App) loadTopicPostsCmd(slug string) tea.Cmd {
@@ -6776,7 +7036,7 @@ func (a *App) editReplyCmd(replyID, content string) tea.Cmd {
 // submitting). Anything else falls through to actionErrMsg's normal handling.
 func editErrorMsg(err error) tea.Msg {
 	var apiErr *api.APIError
-	if errors.As(err, &apiErr) && apiErr.Status == 403 {
+	if errors.As(err, &apiErr) && apiErr.Status == 403 && apiErr.Account == "" {
 		return notifyMsg{level: notifyError, text: "can't edit — outside the 5-minute window or not a supporter"}
 	}
 	return actionErrMsg{err}
@@ -6800,7 +7060,7 @@ func flagResultText(alreadyFlagged bool) string {
 // (including the session-expiry redirect in handleUnauthorized).
 func flagErrorMsg(err error) tea.Msg {
 	var apiErr *api.APIError
-	if errors.As(err, &apiErr) && apiErr.Status == 403 {
+	if errors.As(err, &apiErr) && apiErr.Status == 403 && apiErr.Account == "" {
 		return notifyMsg{level: notifyError, text: "you can't report your own content"}
 	}
 	return actionErrMsg{err}
@@ -6994,6 +7254,9 @@ func (a *App) checkForUpdateCmd() tea.Cmd {
 func (a *App) fetchUnreadCountCmd() tea.Cmd {
 	return func() tea.Msg {
 		count, exact, err := a.client.GetUnreadNotificationCount()
+		if errors.Is(err, api.ErrUnauthorized) {
+			return actionErrMsg{err}
+		}
 		if err != nil {
 			return nil
 		}

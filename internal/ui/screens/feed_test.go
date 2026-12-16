@@ -763,3 +763,109 @@ func TestFeed_ComposeSubmit_CarriesNoReplies(t *testing.T) {
 		t.Error("SubmitNewPostMsg.RepliesDisabled = false after ticking no replies, want true")
 	}
 }
+
+func audioPost(id string) model.Post {
+	return model.Post{ID: id, AuthorUsername: "dj", Content: "track " + id,
+		Attachments: []model.Attachment{{Type: "audio", Artist: "Artist " + id, Title: "Song " + id}}}
+}
+
+func hideAudioMsg(on bool) screens.SharedConfigMsg {
+	return screens.SharedConfigMsg{Settings: model.Settings{HideAudioInFeed: on}}
+}
+
+func TestFeed_HideAudioInFeed_HidesAudioPosts(t *testing.T) {
+	m := screens.NewFeedModel()
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = m.SetPosts([]model.Post{audioPost("a1"), {ID: "t1", AuthorUsername: "bob", Content: "plain text"}}, "")
+
+	m, _ = m.Update(hideAudioMsg(true))
+	if view := ansi.Strip(m.View()); strings.Contains(view, "Song a1") || !strings.Contains(view, "plain text") {
+		t.Errorf("with hideAudioInFeed on, want the audio post hidden and the text post shown:\n%s", view)
+	}
+
+	m, _ = m.Update(hideAudioMsg(false))
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "Song a1") {
+		t.Errorf("with hideAudioInFeed off, want the audio post shown:\n%s", view)
+	}
+}
+
+// A page made up only of hidden posts leaves nothing to scroll, so nothing
+// would ever trigger the next page.
+func TestFeed_LoadMoreIfShort(t *testing.T) {
+	m := screens.NewFeedModel()
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m, _ = m.Update(hideAudioMsg(true))
+	m = m.SetPosts([]model.Post{audioPost("a1"), audioPost("a2")}, "c1")
+
+	m, cmd := m.LoadMoreIfShort()
+	if cmd == nil {
+		t.Fatal("all posts hidden and a cursor remains: want a load-more cmd")
+	}
+	if got, ok := cmd().(screens.LoadMoreFeedMsg); !ok || got.Cursor != "c1" {
+		t.Errorf("cmd() = %#v, want LoadMoreFeedMsg{Cursor: c1}", cmd())
+	}
+	if _, again := m.LoadMoreIfShort(); again != nil {
+		t.Error("a second call while the page is loading must not load again")
+	}
+
+	full := make([]model.Post, 30)
+	for i := range full {
+		full[i] = model.Post{ID: strconv.Itoa(i), AuthorUsername: "bob", Content: "post " + strconv.Itoa(i)}
+	}
+	m2 := screens.NewFeedModel()
+	m2, _ = m2.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m2 = m2.SetPosts(full, "c1")
+	if _, cmd := m2.LoadMoreIfShort(); cmd != nil {
+		t.Error("the screen is full: want no automatic load")
+	}
+}
+
+func TestFeed_PendingNewCount_IgnoresHiddenPosts(t *testing.T) {
+	m := screens.NewFeedModel()
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m, _ = m.Update(hideAudioMsg(true))
+	m = m.SetPosts([]model.Post{{ID: "old", Content: "old"}}, "")
+	m = m.SetPendingNew([]model.Post{audioPost("a1"), {ID: "new", Content: "new"}, {ID: "old", Content: "old"}})
+	if got := m.PendingNewCount(); got != 1 {
+		t.Errorf("PendingNewCount = %d, want 1 (the audio post is hidden)", got)
+	}
+	if got := m.PendingNewLabel(); !strings.Contains(got, "load 1 new") {
+		t.Errorf("PendingNewLabel = %q, want it to count 1", got)
+	}
+}
+
+// The bubbles viewport's default key map also pages on f, space and ctrl+d.
+// The feed passes keys it doesn't handle to its viewport, so those scrolled
+// the view without moving the selection.
+func TestFeed_UndocumentedPagerKeys_DoNotScroll(t *testing.T) {
+	newFeed := func() screens.FeedModel {
+		m := screens.NewFeedModel()
+		m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+		posts := make([]model.Post, 30)
+		for i := range posts {
+			posts[i] = model.Post{ID: strconv.Itoa(i), AuthorUsername: "alice", Content: "post " + strconv.Itoa(i)}
+		}
+		return m.SetPosts(posts, "")
+	}
+
+	keys := map[string]tea.KeyMsg{
+		"f":      {Type: tea.KeyRunes, Runes: []rune("f")},
+		"space":  {Type: tea.KeySpace},
+		"ctrl+d": {Type: tea.KeyCtrlD},
+	}
+	for name, k := range keys {
+		m := newFeed()
+		before := m.View()
+		m, _ = m.Update(k)
+		if m.View() != before {
+			t.Errorf("%s scrolled the feed", name)
+		}
+	}
+
+	m := newFeed()
+	before := m.View()
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	if m.View() == before {
+		t.Fatal("pgdown did not change the view; test setup cannot detect scrolling")
+	}
+}

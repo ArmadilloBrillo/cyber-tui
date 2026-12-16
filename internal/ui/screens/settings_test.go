@@ -608,7 +608,7 @@ func TestSettings_View_ContainsSectionHeaders(t *testing.T) {
 	m := initSettings(defaultSettings())
 	m.height = 100 // fit every group on screen; the default 24 rows scrolls the lower ones out
 	view := m.View()
-	headers := []string{"alerts", "feed & posts", "display", "images", "chat & compose", "advanced"}
+	headers := []string{"alerts", "feed & posts", "display", "media", "chat & compose", "advanced"}
 	for _, h := range headers {
 		if !containsSubstring(view, h) {
 			t.Errorf("View should contain section header '%s'", h)
@@ -1407,5 +1407,58 @@ func TestSettings_OtherNotifications_DoNotAffectDirty(t *testing.T) {
 	m.settings.OtherNotifications = map[string]any{"thread_reply": false}
 	if m.IsDirty() {
 		t.Error("a distinct but equal OtherNotifications map should not mark dirty")
+	}
+}
+
+func TestSettings_HideAudioInFeed_ToggleSavesRemote(t *testing.T) {
+	m := initSettings(defaultSettings())
+	m.cursor = itemIndex(t, m, "hide audio in feed")
+	m, _ = m.Update(keyMsg("space"))
+	if !m.settings.HideAudioInFeed {
+		t.Fatal("space should toggle HideAudioInFeed on")
+	}
+
+	var got tea.Msg
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if cmd != nil {
+		got = cmd()
+	}
+	save, ok := got.(SaveSettingsMsg)
+	if !ok {
+		t.Fatal("ctrl+s should emit SaveSettingsMsg")
+	}
+	if !save.Settings.HideAudioInFeed || !save.RemoteChanged {
+		t.Errorf("SaveSettingsMsg HideAudioInFeed=%v RemoteChanged=%v, want both true", save.Settings.HideAudioInFeed, save.RemoteChanged)
+	}
+}
+
+// --- In-app audio playback ---
+
+func TestSettings_AudioPlaybackToggleInMedia(t *testing.T) {
+	m := initSettings(defaultSettings())
+	m.local.AudioPlayback = true
+	var media *settingsGroup
+	for i := range settingsGroups {
+		if settingsGroups[i].title == "media" {
+			media = &settingsGroups[i]
+		}
+	}
+	if media == nil || !slices.ContainsFunc(media.items, func(it settingsItem) bool { return it.label == "play music in app" }) {
+		t.Fatal("no play music in app item in the media group")
+	}
+	items := flatItems(m)
+	idx := slices.IndexFunc(items, func(it settingsItem) bool { return it.label == "play music in app" })
+	m.cursor = idx
+	m, _ = m.Update(keyMsg("enter"))
+	if m.local.AudioPlayback {
+		t.Error("toggling did not turn playback off")
+	}
+}
+
+func TestSettings_AudioPlaybackSeededFromConfig(t *testing.T) {
+	m := NewSettingsModel()
+	m, _ = m.Update(SharedConfigMsg{Width: 80, Height: 24, AudioPlayback: true})
+	if !m.local.AudioPlayback || !m.originalLocal.AudioPlayback {
+		t.Errorf("not seeded: local %v original %v", m.local.AudioPlayback, m.originalLocal.AudioPlayback)
 	}
 }

@@ -28,10 +28,56 @@ type APIError struct {
 	Code    string // matches server error code, e.g. "UNAUTHORIZED"
 	Message string
 	Status  int // HTTP status code
+	// Account is set only when the error is about the caller's own account
+	// (banned, deleted, deletion pending), not some other account or resource.
+	Account AccountState
 }
 
 func (e *APIError) Error() string {
 	return fmt.Sprintf("API error %s (%d): %s", e.Code, e.Status, e.Message)
+}
+
+// Is makes an account-state error match ErrUnauthorized, so every caller that
+// already signs out on ErrUnauthorized also signs out a banned or deleted user.
+func (e *APIError) Is(target error) bool {
+	return target == ErrUnauthorized && e.Account != ""
+}
+
+// AccountState is why the caller's own account can't be used, reported by a
+// 403 on login, refresh or any authenticated endpoint (API v0.9.7).
+type AccountState string
+
+const (
+	AccountBanned          AccountState = "banned"
+	AccountDeleted         AccountState = "deleted"
+	AccountDeletionPending AccountState = "deletion-pending" // login could not cancel a pending deletion
+)
+
+// AccountBlocked reports whether err is the caller's own account state.
+func AccountBlocked(err error) (AccountState, bool) {
+	var e *APIError
+	if errors.As(err, &e) && e.Account != "" {
+		return e.Account, true
+	}
+	return "", false
+}
+
+// accountStateOf classifies a 403 by its documented code and message. It does
+// not know whose account the error is about; doRequest and refresh decide that.
+// Prefix match so a punctuation change on the server doesn't break it.
+func accountStateOf(e *APIError) AccountState {
+	if e.Status != 403 {
+		return ""
+	}
+	switch {
+	case e.Code == "BANNED":
+		return AccountBanned
+	case e.Code == "FORBIDDEN" && strings.HasPrefix(e.Message, "Account is deleted"):
+		return AccountDeleted
+	case e.Code == "FORBIDDEN" && strings.HasPrefix(e.Message, "Account is scheduled for deletion"):
+		return AccountDeletionPending
+	}
+	return ""
 }
 
 // ErrUnauthorized is returned when login fails or token refresh fails.
@@ -82,6 +128,7 @@ type wireAttachment struct {
 	Artist string `json:"artist,omitempty"`
 	Title  string `json:"title,omitempty"`
 	Genre  string `json:"genre,omitempty"`
+	Cover  string `json:"cover,omitempty"`
 }
 
 // wireStyle decodes a message's `style` field, sent as either a single
@@ -496,6 +543,7 @@ type wireSettings struct {
 	ShowFollowerCount    bool                `json:"showFollowerCount"`
 	AutoWatchOnReply     bool                `json:"autoWatchOnReply"`
 	ShowGuildPostsInFeed bool                `json:"showGuildPostsInFeed"`
+	HideAudioInFeed      bool                `json:"hideAudioInFeed"`
 	ColorNicknames       bool                `json:"colorNicknames"`
 	IconTheme            string              `json:"iconTheme"`
 	FollowedTopics       []string            `json:"followedTopics"`
@@ -520,6 +568,7 @@ type wirePatchSettings struct {
 	ShowFollowerCount    bool           `json:"showFollowerCount"`
 	AutoWatchOnReply     bool           `json:"autoWatchOnReply"`
 	ShowGuildPostsInFeed bool           `json:"showGuildPostsInFeed"`
+	HideAudioInFeed      bool           `json:"hideAudioInFeed"`
 	ColorNicknames       bool           `json:"colorNicknames"`
 	TimeDisplayFormat    string         `json:"timeDisplayFormat"`
 	DefaultPublicPost    bool           `json:"defaultPublicPost"`
@@ -894,12 +943,34 @@ func (c *HTTPClient) doRequest(method, path string, bodyBytes []byte) (*envelope
 		return env, status, err
 	}
 
+	authPath := strings.HasPrefix(path, "/v1/auth/")
 	env, status, err := logged()
-	if status == 401 && !strings.HasPrefix(path, "/v1/auth/") {
+	if status == 401 && !authPath {
 		if refreshErr := c.refresh(); refreshErr != nil {
+			if _, ok := AccountBlocked(refreshErr); ok {
+				return nil, refreshErr
+			}
 			return nil, ErrUnauthorized
 		}
 		env, _, err = logged()
+	}
+
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		switch state := accountStateOf(apiErr); {
+		case state == "":
+		case authPath || state == AccountBanned:
+			apiErr.Account = state
+		default:
+			// "Account is deleted" from another endpoint can be about someone
+			// else's account (a C-Mail to a deleted user). A refresh fails the
+			// same way only when it is the caller's own.
+			if refreshErr := c.refresh(); refreshErr != nil {
+				if _, ok := AccountBlocked(refreshErr); ok {
+					return nil, refreshErr
+				}
+			}
+		}
 	}
 	return env, err
 }
@@ -944,6 +1015,12 @@ func (c *HTTPClient) refresh() error {
 		return fmt.Errorf("refresh: decode response: %w", err)
 	}
 
+	if env.Error != nil {
+		e := &APIError{Code: env.Error.Code, Message: env.Error.Message, Status: resp.StatusCode}
+		if e.Account = accountStateOf(e); e.Account != "" {
+			return e
+		}
+	}
 	if env.Error != nil || resp.StatusCode != 200 {
 		return ErrUnauthorized
 	}
@@ -993,6 +1070,7 @@ func wireAttachmentsToModel(ws []wireAttachment) []model.Attachment {
 			Artist: w.Artist,
 			Title:  w.Title,
 			Genre:  w.Genre,
+			Cover:  w.Cover,
 		}
 	}
 	return out
@@ -1184,6 +1262,7 @@ func wireSettingsToModel(w wireSettings) model.Settings {
 		ShowFollowerCount:    w.ShowFollowerCount,
 		AutoWatchOnReply:     w.AutoWatchOnReply,
 		ShowGuildPostsInFeed: w.ShowGuildPostsInFeed,
+		HideAudioInFeed:      w.HideAudioInFeed,
 		ColorNicknames:       w.ColorNicknames,
 		IconTheme:            w.IconTheme,
 		FollowedTopics:       w.FollowedTopics,
@@ -1400,7 +1479,8 @@ func (c *HTTPClient) ResendVerification(idToken string) error {
 
 // LoginWithRefreshToken exchanges a saved refresh token for a fresh IDToken and
 // RTDBToken without requiring the user's password. On success the new tokens are
-// stored in the client and returned. On failure ErrUnauthorized is returned.
+// stored in the client and returned. On failure ErrUnauthorized is returned,
+// or an account-state *APIError (see AccountBlocked) for a banned or deleted account.
 func (c *HTTPClient) LoginWithRefreshToken(refreshToken string) (model.Tokens, error) {
 	c.setTokens(model.Tokens{RefreshToken: refreshToken})
 	if err := c.refresh(); err != nil {
@@ -1447,6 +1527,19 @@ func fetchPage[W, M any](c *HTTPClient, path string, convert func(W) M) ([]M, st
 
 func (c *HTTPClient) GetFeed(cursor string) ([]model.Post, string, error) {
 	path := "/v1/posts?limit=20"
+	if cursor != "" {
+		path += "&cursor=" + url.QueryEscape(cursor)
+	}
+	return fetchPage(c, path, wirePostToModel)
+}
+
+// GetJukebox calls GET /v1/posts with audio=1, or genre=<genre> (which
+// implies it). The server ignores case and treats spaces as hyphens.
+func (c *HTTPClient) GetJukebox(genre, cursor string) ([]model.Post, string, error) {
+	path := "/v1/posts?limit=20&audio=1"
+	if g := strings.TrimSpace(genre); g != "" {
+		path = "/v1/posts?limit=20&genre=" + url.QueryEscape(g)
+	}
 	if cursor != "" {
 		path += "&cursor=" + url.QueryEscape(cursor)
 	}
@@ -1726,6 +1819,7 @@ func (c *HTTPClient) UpdateSettings(update model.Settings) error {
 		ShowFollowerCount:    update.ShowFollowerCount,
 		AutoWatchOnReply:     update.AutoWatchOnReply,
 		ShowGuildPostsInFeed: update.ShowGuildPostsInFeed,
+		HideAudioInFeed:      update.HideAudioInFeed,
 		ColorNicknames:       update.ColorNicknames,
 		TimeDisplayFormat:    update.TimeDisplayFormat,
 		DefaultPublicPost:    update.DefaultPublicPost,

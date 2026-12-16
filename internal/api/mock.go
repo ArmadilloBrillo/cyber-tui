@@ -87,9 +87,20 @@ var mockUsers = []model.User{
 	{ID: "3", Username: "wintermute", DisplayName: "Wintermute", Bio: "i am the one who arranges things"},
 }
 
+// mockBlockedLogins are emails that fail login with an account-state 403, for
+// checking the API v0.9.7 messages by hand in mock mode.
+var mockBlockedLogins = map[string]error{
+	"banned@example.com":   &APIError{Code: "BANNED", Message: "Account banned", Status: 403, Account: AccountBanned},
+	"deleted@example.com":  &APIError{Code: "FORBIDDEN", Message: "Account is deleted", Status: 403, Account: AccountDeleted},
+	"deletion@example.com": &APIError{Code: "FORBIDDEN", Message: "Account is scheduled for deletion. Sign in again to keep it.", Status: 403, Account: AccountDeletionPending},
+}
+
 func (m *MockClient) Login(email, password string) (model.Tokens, error) {
 	if email == "" || password == "" {
 		return model.Tokens{}, fmt.Errorf("email and password required")
+	}
+	if err, ok := mockBlockedLogins[email]; ok {
+		return model.Tokens{}, err
 	}
 	m.tokens = model.Tokens{
 		// threatcrush-disable-next-line secret-generic-credential  literal mock string, not a credential
@@ -223,7 +234,44 @@ func (m *MockClient) GetFeed(cursor string) ([]model.Post, string, error) {
 				UTCOffsetMinutes: 60,
 			},
 		},
+		{
+			ID:             "p5",
+			AuthorID:       "3",
+			AuthorUsername: "wintermute",
+			Content:        "for the long drive",
+			CreatedAt:      time.Now().Add(-6 * time.Hour),
+			Attachments: []model.Attachment{{
+				Type: "audio", Origin: "youtube", Src: "https://www.youtube.com/watch?v=example1",
+				Artist: "Night Drive", Title: "Neon Rain", Genre: "synthwave",
+			}},
+		},
+		{
+			ID:             "p6",
+			AuthorID:       "1",
+			AuthorUsername: "neuromancer",
+			Content:        "low and slow",
+			CreatedAt:      time.Now().Add(-8 * time.Hour),
+			Attachments: []model.Attachment{{
+				Type: "audio", Origin: "youtube", Src: "https://www.youtube.com/watch?v=example2",
+				Artist: "Static Field", Title: "Dial Tone", Genre: "ambient",
+			}},
+		},
 	}, "", nil
+}
+
+func (m *MockClient) GetJukebox(genre, cursor string) ([]model.Post, string, error) {
+	all, _, _ := m.GetFeed("")
+	genre = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(genre)), " ", "-")
+	var out []model.Post
+	for _, p := range all {
+		for _, a := range p.Attachments {
+			if a.Type == "audio" && (genre == "" || a.Genre == genre) {
+				out = append(out, p)
+				break
+			}
+		}
+	}
+	return out, "", nil
 }
 
 func (m *MockClient) CreateReply(postID, content, parentReplyID string, attachment *model.Attachment) (model.Reply, error) {
