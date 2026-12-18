@@ -40,7 +40,7 @@ func newViewport(width, height int) viewport.Model {
 // matching how htop/k9s/lazygit-style TUIs page a variable-height list.
 const pageJumpItems = 10
 
-// filterAmbiguousKeyMsg replaces ambiguous-width runes in a KeyRunes message with spaces
+// filterAmbiguousKeyMsg replaces ambiguous-width non-letter runes in a KeyRunes message with spaces
 // before they reach a textarea or textinput component.
 func filterAmbiguousKeyMsg(msg tea.KeyMsg) (tea.KeyMsg, bool) {
 	if msg.Type != tea.KeyRunes {
@@ -48,7 +48,7 @@ func filterAmbiguousKeyMsg(msg tea.KeyMsg) (tea.KeyMsg, bool) {
 	}
 	filtered := make([]rune, len(msg.Runes))
 	for i, r := range msg.Runes {
-		if runewidth.IsAmbiguousWidth(r) && !markdown.KeepAmbiguousRunes[r] {
+		if runewidth.IsAmbiguousWidth(r) && !unicode.IsLetter(r) && !markdown.KeepAmbiguousRunes[r] {
 			filtered[i] = ' '
 		} else {
 			filtered[i] = r
