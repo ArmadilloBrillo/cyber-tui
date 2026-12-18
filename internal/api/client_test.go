@@ -4644,3 +4644,140 @@ func TestHTTPGetJukebox_DecodesCover(t *testing.T) {
 		t.Errorf("Cover = %q, want the bunker URL", got)
 	}
 }
+
+// --- C-Mail message delete (API v0.9.8) ---
+
+func TestHTTPDeleteMessage_Success(t *testing.T) {
+	var gotMethod, gotPath string
+	c := newClient(t, loginHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		writeOK(t, w, map[string]any{"conversationId": "c1", "messageId": "m1", "deleted": true})
+	})))
+	c.Login("u@example.com", "pass")
+
+	if err := c.DeleteMessage("c1", "m1"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotMethod != "DELETE" {
+		t.Errorf("method = %q, want DELETE", gotMethod)
+	}
+	if gotPath != "/v1/cmail/c1/messages/m1" {
+		t.Errorf("path = %q, want /v1/cmail/c1/messages/m1", gotPath)
+	}
+}
+
+func TestHTTPDeleteMessage_AlreadyDeletedReturnsError(t *testing.T) {
+	c := newClient(t, loginHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		w.Write([]byte(`{"error":{"code":"CONFLICT","message":"Message already deleted"}}`))
+	})))
+	c.Login("u@example.com", "pass")
+
+	if err := c.DeleteMessage("c1", "m1"); err == nil {
+		t.Fatal("expected an error for 409, got nil")
+	}
+}
+
+func TestHTTPGetMessages_ParsesDeleted(t *testing.T) {
+	c := newClient(t, authHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeOK(t, w, []map[string]any{
+			{"id": "m1", "senderId": "u1", "senderUsername": "case", "content": "[DELETED]", "timestamp": 1700000001000, "deleted": true},
+			{"id": "m2", "senderId": "u2", "senderUsername": "molly", "content": "hey", "timestamp": 1700000002000},
+		})
+	})))
+	c.LoginWithRefreshToken("tok")
+	msgs, err := c.GetMessages("c1", 50, 0)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !msgs[0].Deleted || msgs[0].Body != "[DELETED]" {
+		t.Errorf("msgs[0] = %+v, want Deleted=true Body=[DELETED]", msgs[0])
+	}
+	if msgs[1].Deleted {
+		t.Error("msgs[1].Deleted = true, want false")
+	}
+}
+
+func TestHTTPSubscribeDMs_PutParsesDeleted(t *testing.T) {
+	c, _ := newClientWithRTDB(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		writeSSEEvent(w, "put", `{"path":"/msg1","data":{"senderId":"u1","senderUsername":"case","content":"[DELETED]","timestamp":1700000001000,"deleted":true}}`)
+	}))
+	ch, cancel, err := c.SubscribeDMs(context.Background(), "conv1")
+	if err != nil {
+		t.Fatalf("SubscribeDMs error: %v", err)
+	}
+	defer cancel()
+
+	select {
+	case msg := <-ch:
+		if msg.ID != "msg1" || !msg.Deleted || msg.From.Username != "case" {
+			t.Errorf("msg = %+v, want ID=msg1 Deleted=true From=case", msg)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for message")
+	}
+}
+
+// TestHTTPSubscribeDMs_PatchDeleteDeliversMergeSignal mirrors the cIRC test:
+// a delete patch carries no sender/timestamp, so only {ID, Deleted} is sent.
+func TestHTTPSubscribeDMs_PatchDeleteDeliversMergeSignal(t *testing.T) {
+	c, _ := newClientWithRTDB(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		writeSSEEvent(w, "patch", `{"path":"/msg1","data":{"content":"[DELETED]","deleted":true}}`)
+	}))
+	ch, cancel, err := c.SubscribeDMs(context.Background(), "conv1")
+	if err != nil {
+		t.Fatalf("SubscribeDMs error: %v", err)
+	}
+	defer cancel()
+
+	select {
+	case msg, ok := <-ch:
+		if !ok {
+			t.Fatal("channel closed before delivering message")
+		}
+		if msg.ID != "msg1" || !msg.Deleted {
+			t.Errorf("msg = %+v, want ID=msg1 Deleted=true", msg)
+		}
+		if msg.From.Username != "" || msg.Body != "" {
+			t.Errorf("expected only {ID, Deleted} set, got From=%+v Body=%q", msg.From, msg.Body)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for message")
+	}
+}
+
+// TestHTTPSubscribeDMs_NonDeleteAndRootPatchesIgnored: a patch that isn't a
+// delete, and a root-level patch (which would yield an empty message ID),
+// are both skipped; the following put still arrives.
+func TestHTTPSubscribeDMs_NonDeleteAndRootPatchesIgnored(t *testing.T) {
+	c, _ := newClientWithRTDB(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		writeSSEEvent(w, "patch", `{"path":"/msg1","data":{"read":true}}`)
+		writeSSEEvent(w, "patch", `{"path":"/","data":{"msg1":{"content":"[DELETED]","deleted":true}}}`)
+		writeSSEEvent(w, "put", `{"path":"/msg2","data":{"senderId":"u2","senderUsername":"molly","content":"hi","timestamp":1700000001000}}`)
+	}))
+	ch, cancel, err := c.SubscribeDMs(context.Background(), "conv1")
+	if err != nil {
+		t.Fatalf("SubscribeDMs error: %v", err)
+	}
+	defer cancel()
+
+	select {
+	case msg, ok := <-ch:
+		if !ok {
+			t.Fatal("channel closed before delivering message")
+		}
+		if msg.ID != "msg2" {
+			t.Errorf("expected both patches skipped and msg2 delivered, got ID=%q", msg.ID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for message")
+	}
+}

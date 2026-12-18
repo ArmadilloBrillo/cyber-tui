@@ -8299,3 +8299,36 @@ func TestImageSizeUncertain_OnlySixelWithoutCellSize(t *testing.T) {
 		t.Error("Sixel without a reported cell size should be uncertain")
 	}
 }
+
+type deleteMessageSpyClient struct {
+	*api.MockClient
+	convID, messageID string
+}
+
+func (c *deleteMessageSpyClient) DeleteMessage(convID, messageID string) error {
+	c.convID, c.messageID = convID, messageID
+	return nil
+}
+
+func TestApp_DeleteCMailMessage_CallsAPIAndTombstones(t *testing.T) {
+	spy := &deleteMessageSpyClient{MockClient: api.NewMockClient()}
+	a := loggedInApp()
+	a.ephemeral = true // never touch the real config file
+	a.client = spy
+	a.cmail = screens.NewCMailModel("neo", "", spy)
+	a.cmail, _ = a.cmail.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	a.cmail = a.cmail.SetActiveConversation(model.Conversation{ID: "c1", Participants: []model.User{{Username: "neo"}, {Username: "trinity"}}})
+	a.cmail = a.cmail.SetConversationMessages("c1", []model.Message{{ID: "m1", From: model.User{Username: "neo"}, Body: "oops", CreatedAt: time.Now()}})
+
+	m, cmd := a.Update(screens.DeleteCMailMessageMsg{ConversationID: "c1", MessageID: "m1"})
+	if cmd == nil {
+		t.Fatal("expected a delete cmd")
+	}
+	m, _ = m.(App).Update(cmd())
+	if spy.convID != "c1" || spy.messageID != "m1" {
+		t.Errorf("DeleteMessage called with (%q, %q), want (c1, m1)", spy.convID, spy.messageID)
+	}
+	if !strings.Contains(m.(App).cmail.View(), "[DELETED]") {
+		t.Error("expected the message to render as [DELETED] after a successful delete")
+	}
+}

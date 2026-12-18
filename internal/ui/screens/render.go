@@ -789,6 +789,10 @@ func renderChatMessagesStyled(msgs []model.Message, currentUser string, loc *tim
 			sb.WriteString("\n")
 			continue
 		}
+		if msg.Deleted {
+			// Before the IsAction check: a deleted /me must render as a tombstone.
+			msg = model.Message{ID: msg.ID, From: msg.From, CreatedAt: msg.CreatedAt, Body: "[DELETED]", Deleted: true}
+		}
 		ts := displayTime(msg.CreatedAt, loc, timeDisplayFormat, true)
 		if msg.IsAction {
 			sb.WriteString(renderActionLine(msg.From.Username, msg.Body, ts, viewportWidth, currentUser, false))
@@ -837,7 +841,9 @@ func renderChatMessagesStyled(msgs []model.Message, currentUser string, loc *tim
 		naturalW = min(naturalW, capW)
 
 		body := displayBody
-		if !art {
+		if msg.Deleted {
+			body = theme.Subtle.Render(displayBody)
+		} else if !art {
 			raw := hardBreaks(substituteChars(displayBody, msg.ID, msg.Style, frame))
 			body = applyAttributeStyle(strings.TrimRight(markdown.Render(raw, naturalW), "\n"), msg.Style)
 		}

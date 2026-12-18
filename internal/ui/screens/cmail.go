@@ -3,6 +3,7 @@ package screens
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -238,7 +239,8 @@ type CMailModel struct {
 	// move message-by-message rather than scrolling by raw line). msgOffsets/
 	// msgHeights are 1:1 with activeConv.Messages, rebuilt on every
 	// refreshMessages call.
-	selectedMsgID string
+	selectedMsgID       string
+	confirmingDeleteMsg bool // true while the y/n delete-confirm overlay for the selected message is showing
 	// sentHistory is a shell-style recall buffer for the compose input,
 	// keyed by conversation ID: ctrl+up / ctrl+down browse lines previously
 	// sent in the open conversation only. See inputHistory and histFor.
@@ -746,6 +748,7 @@ func (m CMailModel) SetActiveConversation(conv model.Conversation) CMailModel {
 	m.input.Focus()
 	m.histFor(conv.ID).reset()
 	m.selectedMsgID = ""
+	m = m.cancelDeleteConfirm()
 	m.imageRealRows = nil
 	if m.ready {
 		m = m.refreshMessages()
@@ -804,7 +807,7 @@ func (m CMailModel) HasLiveConv() bool {
 // ComposeEmpty reports whether the compose input has no typed text — used by
 // App to let plain left/right fall through to tab-cycling instead of being
 // captured as cursor movement (see handleKeys' focused-input gate in app.go).
-func (m CMailModel) ComposeEmpty() bool { return m.input.Value() == "" }
+func (m CMailModel) ComposeEmpty() bool { return !m.confirmingDeleteMsg && m.input.Value() == "" }
 
 // histFor returns the sent-line recall buffer for conversation id, creating it
 // on first use. Per-conversation so ctrl+up only walks lines sent in the
@@ -910,7 +913,11 @@ func (m CMailModel) Update(msg tea.Msg) (CMailModel, tea.Cmd) {
 // viewportHeight returns the message-history viewport height in rows: what
 // the header and the (growing) compose box leave over.
 func (m CMailModel) viewportHeight() int {
-	return max(1, m.height-theme.ChromeHeight-cmailDetailHeaderRows-(m.input.Height()+2)) // input box: content + 2 border rows
+	h := m.height - theme.ChromeHeight - cmailDetailHeaderRows - (m.input.Height() + 2) // input box: content + 2 border rows
+	if m.confirmingDeleteMsg {
+		h -= confirmBoxHeight
+	}
+	return max(1, h)
 }
 
 // maybeStartStyleAnim starts the slow/wave/glitch animation ticker if the
@@ -1030,6 +1037,15 @@ func (m CMailModel) updateInner(msg tea.Msg) (CMailModel, tea.Cmd) {
 		return m.PrependMessages(msg.convID, msg.msgs), nil
 
 	case dmReceivedMsg:
+		if msg.msg.Deleted {
+			// A delete patch carries only {ID, Deleted}: merge it onto the
+			// loaded message, never append it or run keyword alerts on it.
+			m = m.ApplyMessageDeleted(m.activeConvID, msg.msg.ID)
+			if m.dmSub != nil {
+				return m, waitForDM(m.dmSub)
+			}
+			return m, nil
+		}
 		m = m.AppendMessage(msg.msg)
 		var cmds []tea.Cmd
 		if kw := matchedKeywordInDM(msg.msg, m.currentUser, m.keywordAlerts); kw != "" && m.activeConv != nil {
@@ -1124,6 +1140,9 @@ func (m CMailModel) updateInner(msg tea.Msg) (CMailModel, tea.Cmd) {
 						continue // covered live by the open-conversation hook
 					}
 					if known && !c.LastMessageAt.After(seen) {
+						continue
+					}
+					if c.LastMessage == "[DELETED]" {
 						continue
 					}
 					if kw := markdown.MatchKeywords(c.LastMessage, m.keywordAlerts); kw != "" {
@@ -1327,6 +1346,7 @@ func (m CMailModel) updateInner(msg tea.Msg) (CMailModel, tea.Cmd) {
 					m.input.Focus()
 					m.histFor(conv.ID).reset()
 					m.selectedMsgID = ""
+					m = m.cancelDeleteConfirm()
 					if m.ready {
 						m = m.refreshMessages()
 						m.viewport.GotoBottom()
@@ -1514,12 +1534,28 @@ func (m CMailModel) updateInner(msg tea.Msg) (CMailModel, tea.Cmd) {
 // typing, 'p' views the sender's profile. Everything else is swallowed
 // rather than typed, since the input is blurred for the duration of
 // browsing — mirrors ChatroomsModel.updateBrowsingKey, trimmed to what
-// CMail supports: no flag/delete (the API has no CMail message
-// flag/delete endpoint) and no spoiler/l33t reveal (CMail's render
-// pipeline doesn't support those styles).
+// CMail supports: 'd' deletes your own message (with y/n confirm), but
+// no flag (the API has no CMail flag endpoint) and no spoiler/l33t
+// reveal (CMail's render pipeline doesn't support those styles).
 func (m CMailModel) updateCMailBrowsingKey(msg tea.KeyMsg) (CMailModel, tea.Cmd) {
 	if m.activeConv == nil {
 		m.selectedMsgID = ""
+		m.confirmingDeleteMsg = false
+		return m, nil
+	}
+	if m.confirmingDeleteMsg {
+		switch msg.String() {
+		case "y":
+			convID, messageID := m.activeConv.ID, m.selectedMsgID
+			m.confirmingDeleteMsg = false
+			m.viewport.Height = m.viewportHeight()
+			return m, func() tea.Msg {
+				return DeleteCMailMessageMsg{ConversationID: convID, MessageID: messageID}
+			}
+		case "n", "esc":
+			m.confirmingDeleteMsg = false
+			m.viewport.Height = m.viewportHeight()
+		}
 		return m, nil
 	}
 	sel := selectableMessageIndices(m.activeConv.Messages, nil)
@@ -1602,6 +1638,14 @@ func (m CMailModel) updateCMailBrowsingKey(msg tea.KeyMsg) (CMailModel, tea.Cmd)
 		}
 		username := targetMsg.From.Username
 		return m, func() tea.Msg { return ShowUserProfileMsg{Username: username} }
+	case "d":
+		targetMsg, ok := findMessageByID(m.activeConv.Messages, m.selectedMsgID)
+		if !ok || targetMsg.Deleted || targetMsg.From.Username != m.currentUser {
+			return m, nil
+		}
+		m.confirmingDeleteMsg = true
+		m.viewport.Height = m.viewportHeight()
+		return m, nil
 	case "y":
 		targetMsg, ok := findMessageByID(m.activeConv.Messages, m.selectedMsgID)
 		if !ok {
@@ -1979,6 +2023,7 @@ func (m CMailModel) SetConversationMessages(convID string, msgs []model.Message)
 	m.activeConv = &conv
 	m.err = nil
 	m.selectedMsgID = ""
+	m = m.cancelDeleteConfirm()
 	m = m.evictStaleBodyCache()
 	if m.ready {
 		m = m.refreshMessages()
@@ -2018,6 +2063,40 @@ func (m CMailModel) AppendMessage(msg model.Message) CMailModel {
 		if wasAtBottom {
 			m.viewport.GotoBottom()
 		}
+	}
+	return m
+}
+
+// cancelDeleteConfirm closes the delete confirm when the selection it was
+// for is cleared from outside browsing mode, so the prompt can't outlive it.
+func (m CMailModel) cancelDeleteConfirm() CMailModel {
+	if m.confirmingDeleteMsg {
+		m.confirmingDeleteMsg = false
+		m.viewport.Height = m.viewportHeight()
+	}
+	return m
+}
+
+// ApplyMessageDeleted marks a loaded message in convID as soft-deleted and
+// strips what the server strips. Used both after the caller's own delete
+// succeeds and for a delete patch from the live stream. No-op if convID is no
+// longer the open conversation or the message isn't loaded.
+func (m CMailModel) ApplyMessageDeleted(convID, messageID string) CMailModel {
+	if m.activeConv == nil || m.activeConv.ID != convID {
+		return m
+	}
+	conv := *m.activeConv
+	conv.Messages = slices.Clone(conv.Messages)
+	for i, msg := range conv.Messages {
+		if msg.ID != messageID {
+			continue
+		}
+		conv.Messages[i] = model.Message{ID: msg.ID, From: msg.From, CreatedAt: msg.CreatedAt, Body: "[DELETED]", Deleted: true}
+		m.activeConv = &conv
+		if m.ready {
+			m = m.refreshMessages()
+		}
+		return m
 	}
 	return m
 }
@@ -2089,6 +2168,7 @@ func (m CMailModel) trimMessageBuffer() CMailModel {
 	for total > chatMessageBufferMaxBytes && i < len(msgs)-1 {
 		if msgs[i].ID != "" && msgs[i].ID == m.selectedMsgID {
 			m.selectedMsgID = ""
+			m = m.cancelDeleteConfirm()
 		}
 		total -= estimatedMessageSize(msgs[i])
 		i++
@@ -2181,6 +2261,13 @@ func (m CMailModel) View() string {
 		header += m.typingIndicator()
 		inputBox := theme.ActiveBorder.Render(m.input.View())
 		divider := theme.Subtle.Render(strings.Repeat("─", max(m.width, 0)))
+		if m.confirmingDeleteMsg {
+			prompt := theme.Error.Render("Delete this message?") + "  " +
+				theme.Base.Render("[y]es") + "  " +
+				theme.Subtle.Render("[n]o / esc")
+			promptView := theme.ActiveBorder.Width(m.width - 2).Render(prompt)
+			return lipgloss.JoinVertical(lipgloss.Left, header, divider, m.viewport.View(), promptView, inputBox)
+		}
 		return lipgloss.JoinVertical(lipgloss.Left, header, divider, m.viewport.View(), inputBox)
 	default: // cmailModeList
 		if !m.ready {
