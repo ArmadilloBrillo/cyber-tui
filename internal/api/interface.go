@@ -256,6 +256,9 @@ type Client interface {
 	// SendMessage returns the server's reply text for reply-only commands
 	// (e.g. /help, which posts no message); empty for normal sends.
 	SendMessage(conversationID, body string) (string, error)
+	// DeleteMessage soft-deletes a C-Mail message owned by the authenticated user.
+	// Returns 409 if it's already deleted, 403 if it isn't the caller's own.
+	DeleteMessage(conversationID, messageID string) error
 	// StartConversation creates or retrieves a C-Mail conversation with recipientUsername.
 	// Returns 201 for a new conversation, 200 for an existing one (both return the conversation).
 	StartConversation(recipientUsername string) (model.Conversation, error)
@@ -264,6 +267,8 @@ type Client interface {
 	// SubscribeDMs opens a live RTDB SSE stream for the given conversation.
 	// Returns a channel of incoming messages and a cancel function.
 	// The channel is closed when cancel is called or the stream ends.
+	// A delete arrives as a partial update with only ID and Deleted set;
+	// callers must merge it onto the existing message by ID, not append it.
 	SubscribeDMs(ctx context.Context, convID string) (<-chan model.Message, context.CancelFunc, error)
 	// AnnounceTyping announces that the caller is typing in conversationID.
 	// Returns the heartbeat cadence and staleness window (both ms) to honor —

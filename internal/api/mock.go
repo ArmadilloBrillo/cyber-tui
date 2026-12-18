@@ -697,6 +697,10 @@ func (m *MockClient) GetMessages(conversationID string, limit int, before int64)
 	}, nil
 }
 
+func (m *MockClient) DeleteMessage(conversationID, messageID string) error {
+	return nil
+}
+
 func (m *MockClient) SendMessage(conversationID, body string) (string, error) {
 	if body == "/help" {
 		return mockHelpReply, nil

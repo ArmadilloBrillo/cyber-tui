@@ -677,6 +677,7 @@ type wireCMailMessage struct {
 	IsAction        bool            `json:"isAction"` // undocumented; true for /me and other emote commands
 	Content         string          `json:"content"`
 	Timestamp       int64           `json:"timestamp"` // epoch ms
+	Deleted         bool            `json:"deleted"`
 	ImageUrl        string          `json:"imageUrl,omitempty"`
 	GifUrl          string          `json:"gifUrl,omitempty"`
 	AudioAttachment *wireAttachment `json:"audioAttachment,omitempty"`
@@ -713,6 +714,7 @@ type wireRTDBMessage struct {
 	Content         string          `json:"content"`
 	Timestamp       float64         `json:"timestamp"` // epoch ms as a Firebase number
 	Read            bool            `json:"read"`
+	Deleted         bool            `json:"deleted"`
 	ImageUrl        string          `json:"imageUrl,omitempty"`
 	GifUrl          string          `json:"gifUrl,omitempty"`
 	AudioAttachment *wireAttachment `json:"audioAttachment,omitempty"`
@@ -2270,6 +2272,12 @@ func (c *HTTPClient) DeleteRoomMessage(roomID, messageID string) error {
 	return err
 }
 
+// DeleteMessage soft-deletes a C-Mail message via DELETE /v1/cmail/:conversationId/messages/:messageId.
+func (c *HTTPClient) DeleteMessage(conversationID, messageID string) error {
+	_, err := c.doRequest("DELETE", "/v1/cmail/"+url.PathEscape(conversationID)+"/messages/"+url.PathEscape(messageID), nil)
+	return err
+}
+
 // SubscribeRoom opens a live RTDB SSE stream for the given chatroom.
 // New messages arrive on the returned channel; call cancel to close the stream.
 // The initial full-snapshot event is skipped — load history via GetRoomMessages instead.
@@ -2616,6 +2624,7 @@ func wireRTDBMessageToModel(id string, wm wireRTDBMessage) model.Message {
 		Body:            decodeArtBody(wm.Content, wm.Style),
 		CreatedAt:       time.UnixMilli(int64(wm.Timestamp)),
 		IsAction:        wm.IsAction,
+		Deleted:         wm.Deleted,
 		ImageUrl:        wm.ImageUrl,
 		GifUrl:          wm.GifUrl,
 		AudioAttachment: wireAudioAttachmentToModel(wm.AudioAttachment),
@@ -2897,6 +2906,7 @@ func wireCMailMessageToModel(w wireCMailMessage) model.Message {
 		Body:            decodeArtBody(w.Content, w.Style),
 		CreatedAt:       time.UnixMilli(w.Timestamp),
 		IsAction:        w.IsAction,
+		Deleted:         w.Deleted,
 		ImageUrl:        w.ImageUrl,
 		GifUrl:          w.GifUrl,
 		AudioAttachment: wireAudioAttachmentToModel(w.AudioAttachment),
@@ -2967,7 +2977,7 @@ func (c *HTTPClient) SubscribeDMs(ctx context.Context, convID string) (<-chan mo
 			if ev.Err != nil {
 				return
 			}
-			if ev.Event != "put" {
+			if ev.Event != "put" && ev.Event != "patch" {
 				continue
 			}
 			var d wireRTDBSSEData
@@ -2987,8 +2997,18 @@ func (c *HTTPClient) SubscribeDMs(ctx context.Context, convID string) (<-chan mo
 				continue
 			}
 			msgID := strings.TrimPrefix(d.Path, "/")
+			msg := wireRTDBMessageToModel(msgID, wm)
+			if ev.Event == "patch" {
+				// Same as SubscribeRoom: a patch is only ever a soft delete,
+				// which omits sender/timestamp, so send just {ID, Deleted}
+				// for the caller to merge onto the existing message.
+				if !wm.Deleted {
+					continue
+				}
+				msg = model.Message{ID: msgID, Deleted: true}
+			}
 			select {
-			case out <- wireRTDBMessageToModel(msgID, wm):
+			case out <- msg:
 			case <-ctx.Done():
 				return
 			}

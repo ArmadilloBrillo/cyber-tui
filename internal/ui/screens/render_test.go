@@ -1303,3 +1303,29 @@ func TestRenderActionLine_ColorNicknames(t *testing.T) {
 		t.Error("/me line should use NickStyle with colorNicks on")
 	}
 }
+
+func TestRenderChatMessagesStyled_DeletedRendersTombstone(t *testing.T) {
+	msgs := []model.Message{
+		{ID: "m1", From: model.User{Username: "molly"}, Body: "secret plans", ImageUrl: "https://example.com/a.png", Style: []string{"rainbow"}, CreatedAt: circMsgTime, Deleted: true},
+		{ID: "m2", From: model.User{Username: "case"}, Body: "waves", IsAction: true, CreatedAt: circMsgTime, Deleted: true},
+	}
+	for _, msg := range msgs {
+		out := ansi.Strip(renderChatMessagesStyled([]model.Message{msg}, "case", time.UTC, "datetime", 60, 0))
+		if !strings.Contains(out, "[DELETED]") {
+			t.Errorf("%s: missing [DELETED] in %q", msg.ID, out)
+		}
+		if !strings.Contains(out, "@"+msg.From.Username) {
+			t.Errorf("%s: tombstone lost the @username header: %q", msg.ID, out)
+		}
+		if strings.Contains(out, msg.Body) || strings.Contains(out, "example.com") {
+			t.Errorf("%s: tombstone still shows original content: %q", msg.ID, out)
+		}
+	}
+}
+
+func TestChatInlineImageURL_DeletedReturnsEmpty(t *testing.T) {
+	msg := model.Message{ID: "m1", ImageUrl: "https://example.com/a.png", Body: "see https://example.com/b.png", Deleted: true}
+	if got := chatInlineImageURL(msg); got != "" {
+		t.Errorf("chatInlineImageURL(deleted) = %q, want empty", got)
+	}
+}

@@ -295,6 +295,13 @@ type DeleteRoomMessageMsg struct {
 	MessageID string
 }
 
+// DeleteCMailMessageMsg is emitted by CMailModel when the user confirms
+// deleting their own C-Mail message.
+type DeleteCMailMessageMsg struct {
+	ConversationID string
+	MessageID      string
+}
+
 // ShowProfilePostMsg is emitted by ProfileModel when the user opens a post from
 // the Posts sub-tab. Handled by App in handleProfile (sets return to screenProfile).
 type ShowProfilePostMsg struct{ Post model.Post }

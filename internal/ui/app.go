@@ -1828,6 +1828,11 @@ func (a *App) handleChatrooms(msg tea.Msg) (*App, tea.Cmd, bool) {
 	case roomMessageDeletedMsg:
 		a.chatrooms = a.chatrooms.ApplyMessageDeleted(msg.messageID)
 		return a, nil, true
+	case screens.DeleteCMailMessageMsg:
+		return a, a.deleteCMailMessageCmd(msg.ConversationID, msg.MessageID), true
+	case cmailMessageDeletedMsg:
+		a.cmail = a.cmail.ApplyMessageDeleted(msg.convID, msg.messageID)
+		return a, nil, true
 	case screens.RoomOpenedMsg:
 		return a, a.markRoomReadCmd(msg.RoomID), true
 	case screens.RoomMentionedMsg:
@@ -5212,6 +5217,8 @@ type roomCommandReplyMsg struct {
 }
 type roomMessageDeletedMsg struct{ messageID string }
 
+type cmailMessageDeletedMsg struct{ convID, messageID string }
+
 // userMutedMsg confirms a successful /mute send — needed because, per the
 // server ("/mute ... posts nothing"), a successful mute has no visible
 // effect in the room to tell the user it worked; see muteUserCmd.
@@ -7102,6 +7109,15 @@ func (a *App) deleteRoomMessageCmd(roomID, messageID string) tea.Cmd {
 			return actionErrMsg{err}
 		}
 		return roomMessageDeletedMsg{messageID: messageID}
+	}
+}
+
+func (a *App) deleteCMailMessageCmd(convID, messageID string) tea.Cmd {
+	return func() tea.Msg {
+		if err := a.client.DeleteMessage(convID, messageID); err != nil {
+			return actionErrMsg{err}
+		}
+		return cmailMessageDeletedMsg{convID: convID, messageID: messageID}
 	}
 }
 

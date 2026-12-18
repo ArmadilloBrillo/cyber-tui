@@ -655,6 +655,10 @@ func messageDisplayBody(msg model.Message) string {
 // body text is never altered by this; it's purely a lookup for the
 // additive inline-image band C-Mail/cIRC splice in alongside it.
 func chatInlineImageURL(msg model.Message) string {
+	if msg.Deleted {
+		// A live-deleted message can still hold its old ImageUrl/GifUrl.
+		return ""
+	}
 	if msg.ImageUrl != "" {
 		return msg.ImageUrl
 	}
