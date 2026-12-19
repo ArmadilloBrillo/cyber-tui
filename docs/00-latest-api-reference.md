@@ -1,4 +1,4 @@
-# ᑕ¥βєяรקค¢є API v0.9.7
+# ᑕ¥βєяรקค¢є API v0.9.8
 
 ## Access
 
@@ -1181,7 +1181,7 @@ GET /v1/cmail/:conversationId?limit=50&before=<timestamp>
 
 Participant only. Use this to load history — the initial screen of messages and scrollback. New messages that arrive while you're connected come from the [real-time subscription](#reading-in-real-time), not from here. Returns up to `limit` (1–100, default 50) messages oldest-first. For older pages, pass `before` = the `cursor` from the previous response (the oldest message's timestamp).
 
-Each message: `id`, `senderId`, `senderUsername`, `content`, `timestamp` (ms epoch), plus the optional attachment and formatting fields described under [Message fields](#message-fields). **`content` can be empty** — an attached image, GIF or song is the whole message. Don't assume every message has text.
+Each message: `id`, `senderId`, `senderUsername`, `content`, `timestamp` (ms epoch), plus the optional attachment and formatting fields described under [Message fields](#message-fields), and `deleted: true` on a message its sender deleted. **`content` can be empty** — an attached image, GIF or song is the whole message. Don't assume every message has text.
 
 ### Send a Message
 
@@ -1198,6 +1198,20 @@ Sends into an existing conversation (start one first via `POST /v1/cmail`). `sen
 `content` may contain line breaks (`\n`), up to 10 lines and 2048 characters. Runs of blank lines collapse to one, and lines past the tenth join it with spaces. Clients should render line breaks.
 
 Supports [commands](#commands) — a message whose `content` begins with `/` (e.g. `/me`, `/slap`, `/dice`, `/coin`, `/spin`, `/8ball`, `/fortune`, `/tarot`, `/gif`, `/song`, `/art`, or a text style) is expanded server-side. The `/mute` family and `/localtime` are cIRC-only and return `400` here.
+
+### Delete a Message
+
+```
+DELETE /v1/cmail/:conversationId/messages/:messageId
+```
+
+Deletes a message you sent. Same soft delete as [cIRC](#delete-your-message): the message stays in the conversation, its `content` becomes `[DELETED]`, it comes back with `deleted: true`, and any image, GIF, song, style or command result is stripped. Your name and the original timestamp stay. If it was the conversation's latest message, `lastMessage` in the conversation list becomes `[DELETED]` for both of you. The website shows the same.
+
+Returns `{ "data": { "conversationId": "...", "messageId": "...", "deleted": true } }`.
+
+**It can't be undone.** Deleting again returns `409 CONFLICT`. You can only delete your own messages: the other person's returns `403`, an unknown `messageId` returns `404`.
+
+Rate limit: 5/min, 30/day.
 
 ### Mark as Read
 

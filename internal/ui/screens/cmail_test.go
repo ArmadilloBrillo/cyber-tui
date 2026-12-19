@@ -2003,3 +2003,155 @@ func TestCMail_NewlineKey_AnnouncesTyping(t *testing.T) {
 		t.Error("expected a newline to count as typing")
 	}
 }
+
+func TestUserConvsReceived_NoKeywordMatch_OnDeletedPreview(t *testing.T) {
+	m := NewCMailModel("neo", "", api.NewMockClient())
+	m.keywordAlerts = []string{"deleted"}
+	base := time.Now()
+
+	m, _ = m.Update(userConvsReceivedMsg{convs: []model.Conversation{keywordConv("c1", "hello", base)}})
+	_, cmd := m.Update(userConvsReceivedMsg{convs: []model.Conversation{
+		keywordConv("c1", "[DELETED]", base.Add(time.Minute)),
+	}})
+
+	for _, msg := range resolveRoomMsgs(cmd) {
+		if km, ok := msg.(DMKeywordMsg); ok {
+			t.Errorf("unexpected DMKeywordMsg for a [DELETED] preview: %+v", km)
+		}
+	}
+}
+
+// --- delete own message (updateCMailBrowsingKey's "d" case) ---
+
+func cmailBrowsingAt(t *testing.T, msgs []model.Message) CMailModel {
+	t.Helper()
+	m := cmailInConversation(api.NewMockClient(), "c1")
+	m = m.SetConversationMessages("c1", msgs)
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	if m.selectedMsgID != msgs[len(msgs)-1].ID {
+		t.Fatalf("setup: selectedMsgID = %q, want %q", m.selectedMsgID, msgs[len(msgs)-1].ID)
+	}
+	return m
+}
+
+func pressRune(m CMailModel, r string) (CMailModel, tea.Cmd) {
+	return m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(r)})
+}
+
+func TestCMailBrowsing_D_IgnoredOnOthersOrDeletedMessage(t *testing.T) {
+	for name, msg := range map[string]model.Message{
+		"other's":         {ID: "m1", From: model.User{Username: "trinity"}, Body: "hi", CreatedAt: time.Now()},
+		"already deleted": {ID: "m1", From: model.User{Username: "neo"}, Body: "[DELETED]", Deleted: true, CreatedAt: time.Now()},
+	} {
+		m := cmailBrowsingAt(t, []model.Message{msg})
+		m, cmd := pressRune(m, "d")
+		if m.confirmingDeleteMsg || cmd != nil {
+			t.Errorf("%s: d should do nothing, got confirming=%v cmd=%v", name, m.confirmingDeleteMsg, cmd != nil)
+		}
+	}
+}
+
+func TestCMailBrowsing_D_ConfirmYesEmitsDelete(t *testing.T) {
+	m := cmailBrowsingAt(t, []model.Message{{ID: "m1", From: model.User{Username: "neo"}, Body: "oops", CreatedAt: time.Now()}})
+	h := m.viewport.Height
+	m, _ = pressRune(m, "d")
+	if !m.confirmingDeleteMsg {
+		t.Fatal("d on own message should open the confirm")
+	}
+	if m.viewport.Height != h-confirmBoxHeight {
+		t.Errorf("viewport height = %d, want %d", m.viewport.Height, h-confirmBoxHeight)
+	}
+	if !strings.Contains(m.View(), "Delete this message?") {
+		t.Error("confirm prompt not rendered")
+	}
+	if m.ComposeEmpty() {
+		t.Error("ComposeEmpty must be false while confirming, so arrows don't escape to tabs")
+	}
+
+	m, cmd := pressRune(m, "y")
+	if m.confirmingDeleteMsg || m.viewport.Height != h {
+		t.Errorf("confirm not closed: confirming=%v height=%d", m.confirmingDeleteMsg, m.viewport.Height)
+	}
+	if cmd == nil {
+		t.Fatal("expected a cmd")
+	}
+	got, ok := cmd().(DeleteCMailMessageMsg)
+	if !ok || got.ConversationID != "c1" || got.MessageID != "m1" {
+		t.Errorf("cmd() = %+v, want DeleteCMailMessageMsg{c1, m1}", got)
+	}
+}
+
+func TestCMailBrowsing_D_ConfirmNoOrEscCancels(t *testing.T) {
+	for _, key := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune("n")}, {Type: tea.KeyEsc}} {
+		m := cmailBrowsingAt(t, []model.Message{{ID: "m1", From: model.User{Username: "neo"}, Body: "oops", CreatedAt: time.Now()}})
+		m, _ = pressRune(m, "d")
+		m, cmd := m.Update(key)
+		if m.confirmingDeleteMsg || cmd != nil {
+			t.Errorf("%s: expected cancel with no cmd, got confirming=%v cmd=%v", key, m.confirmingDeleteMsg, cmd != nil)
+		}
+		if m.selectedMsgID != "m1" {
+			t.Errorf("%s: selection lost on cancel: %q", key, m.selectedMsgID)
+		}
+	}
+}
+
+func TestCMail_ApplyMessageDeleted_StripsMessage(t *testing.T) {
+	m := cmailInConversation(api.NewMockClient(), "c1")
+	m = m.SetConversationMessages("c1", []model.Message{
+		{ID: "m1", From: model.User{Username: "neo"}, Body: "pic", ImageUrl: "https://example.com/a.png", Style: []string{"rainbow"}, IsAction: true, CreatedAt: time.Now()},
+	})
+	m = m.ApplyMessageDeleted("c1", "m1")
+	got := m.activeConv.Messages[0]
+	if !got.Deleted || got.Body != "[DELETED]" || got.ImageUrl != "" || got.Style != nil || got.IsAction || got.From.Username != "neo" {
+		t.Errorf("message after delete = %+v", got)
+	}
+}
+
+func TestCMail_ApplyMessageDeleted_OtherConversationIsNoOp(t *testing.T) {
+	m := cmailInConversation(api.NewMockClient(), "c1")
+	m = m.SetConversationMessages("c1", []model.Message{{ID: "m1", From: model.User{Username: "neo"}, Body: "keep", CreatedAt: time.Now()}})
+	m = m.ApplyMessageDeleted("c2", "m1")
+	if m.activeConv.Messages[0].Deleted {
+		t.Error("delete for another conversation must not touch the open one")
+	}
+}
+
+// TestCMail_DMReceived_DeletePatchMergesNotAppends: a live delete patch is
+// {ID, Deleted} only; it must tombstone the loaded message, not add a blank
+// one, and must not run keyword alerts.
+func TestCMail_DMReceived_DeletePatchMergesNotAppends(t *testing.T) {
+	m := cmailInConversation(api.NewMockClient(), "c1")
+	m.keywordAlerts = []string{"deleted"}
+	m = m.SetConversationMessages("c1", []model.Message{{ID: "m1", From: model.User{Username: "trinity"}, Body: "hi", CreatedAt: time.Now()}})
+
+	m, cmd := m.Update(dmReceivedMsg{msg: model.Message{ID: "m1", Deleted: true}})
+	if len(m.activeConv.Messages) != 1 {
+		t.Fatalf("len(Messages) = %d, want 1 (patch must not append)", len(m.activeConv.Messages))
+	}
+	if got := m.activeConv.Messages[0]; !got.Deleted || got.From.Username != "trinity" {
+		t.Errorf("message after patch = %+v, want tombstone keeping sender", got)
+	}
+	for _, msg := range resolveRoomMsgs(cmd) {
+		if _, ok := msg.(DMKeywordMsg); ok {
+			t.Error("delete patch must not trigger a keyword alert")
+		}
+	}
+
+	m, _ = m.Update(dmReceivedMsg{msg: model.Message{ID: "unknown", Deleted: true}})
+	if len(m.activeConv.Messages) != 1 {
+		t.Errorf("patch for an unloaded message must be ignored, got %d messages", len(m.activeConv.Messages))
+	}
+}
+
+func TestCMailBrowsing_D_ConfirmClosedWhenConversationSwitches(t *testing.T) {
+	m := cmailBrowsingAt(t, []model.Message{{ID: "m1", From: model.User{Username: "neo"}, Body: "oops", CreatedAt: time.Now()}})
+	m, _ = pressRune(m, "d")
+	h := m.viewport.Height
+	m = m.SetActiveConversation(model.Conversation{ID: "c2", Participants: []model.User{{Username: "neo"}, {Username: "morpheus"}}})
+	if m.confirmingDeleteMsg {
+		t.Error("confirm must close when the conversation changes")
+	}
+	if m.viewport.Height != h+confirmBoxHeight {
+		t.Errorf("viewport height = %d, want %d", m.viewport.Height, h+confirmBoxHeight)
+	}
+}

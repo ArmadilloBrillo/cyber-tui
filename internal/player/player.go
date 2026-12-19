@@ -108,15 +108,17 @@ type Player struct {
 	changes chan struct{}
 }
 
-// New returns a Player that runs mpv from PATH.
-func New() *Player {
-	return newPlayer(func() (net.Conn, error) {
+// New returns a Player that runs mpv from PATH, starting at volume.
+func New(volume int) *Player {
+	p := newPlayer(func() (net.Conn, error) {
 		bin, err := exec.LookPath("mpv")
 		if err != nil {
 			return nil, ErrNotFound
 		}
 		return startMPV(bin)
 	})
+	p.state.Volume = min(100, max(0, volume))
+	return p
 }
 
 func newPlayer(start func() (net.Conn, error)) *Player {

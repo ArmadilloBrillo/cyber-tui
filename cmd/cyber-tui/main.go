@@ -136,7 +136,11 @@ func main() {
 		log.Printf("imgview: KITTY_WINDOW_ID=%q TERM_PROGRAM=%q TERM=%q -> graphicsProtocol=%v",
 			os.Getenv("KITTY_WINDOW_ID"), os.Getenv("TERM_PROGRAM"), os.Getenv("TERM"), gfxProto)
 	}
-	musicPlayer := player.New()
+	volume := 50
+	if cfg.Volume != nil {
+		volume = *cfg.Volume
+	}
+	musicPlayer := player.New(volume)
 	app := ui.NewApp(newClient()).WithGraphicsProtocol(gfxProto).WithSavedPreferences(cfg).WithLogDir(logsDir).WithPlayer(musicPlayer)
 	// Prefer saved session (token-based) over autoEmail/autoPassword credentials.
 	if cfg.RefreshToken != "" {
@@ -189,6 +193,11 @@ func main() {
 
 	p := tea.NewProgram(ui.NewRoot(app), opts...)
 	_, runErr := p.Run()
+	if latest, err := config.Load(); err == nil {
+		v := musicPlayer.State().Volume
+		latest.Volume = &v
+		_ = config.Save(latest)
+	}
 	musicPlayer.Close()
 	os.Stderr = realStderr
 
