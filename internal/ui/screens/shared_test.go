@@ -543,3 +543,10 @@ func TestFilterAmbiguousKeyMsg_KeepsBullet(t *testing.T) {
 		t.Errorf("runes = %q, want the bullet kept and § replaced by a space", string(got.Runes))
 	}
 }
+
+func TestFilterAmbiguousKeyMsg_KeepsLetters(t *testing.T) {
+	got, _ := filterAmbiguousKeyMsg(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("æøåÆØÅ")})
+	if string(got.Runes) != "æøåÆØÅ" {
+		t.Errorf("runes = %q, want Danish letters kept", string(got.Runes))
+	}
+}
