@@ -502,9 +502,9 @@ func TestNotifs_P_EmptyList_IsNoop(t *testing.T) {
 // --- notifSummary ---
 
 func TestNotifSummary_ThreadReply_WithAuthor(t *testing.T) {
-	n := model.Notification{Type: "thread_reply", ThreadAuthorUsername: "7spires"}
+	n := model.Notification{Type: "thread_reply", ThreadAuthorUsername: "synthetic-user"}
 	result := notifSummary(n, time.UTC)
-	if result != "replied in @7spires's thread." {
+	if result != "replied in @synthetic-user's thread." {
 		t.Errorf("unexpected summary: %q", result)
 	}
 }
@@ -543,8 +543,8 @@ func TestNotifSummary_GuildSlug_PreferredOverName(t *testing.T) {
 }
 
 func TestNotifSummary_ThreadReply_WithGuild(t *testing.T) {
-	n := model.Notification{Type: "thread_reply", ThreadAuthorUsername: "7spires", GuildName: "technica"}
-	if got := notifSummary(n, time.UTC); got != "replied in @7spires's thread in #technica." {
+	n := model.Notification{Type: "thread_reply", ThreadAuthorUsername: "synthetic-user", GuildName: "technica"}
+	if got := notifSummary(n, time.UTC); got != "replied in @synthetic-user's thread in #technica." {
 		t.Errorf("unexpected summary: %q", got)
 	}
 }
