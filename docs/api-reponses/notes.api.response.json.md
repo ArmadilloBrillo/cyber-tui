@@ -1,23 +1,23 @@
 {
   "data": [
     {
-      "noteId": "CgC9w9Ba8sURPLvV5Szg",
-      "revisionNumber": 5,
-      "authorId": "REDACTED_FIREBASE_UID_28_CHARS",
-      "content": "This is a note. I just wrote it. It's for testing :-)",
+      "noteId": "synthetic-id-9",
+      "revisionNumber": 1,
+      "authorId": "synthetic-id-2",
+      "content": "synthetic text",
       "deleted": false,
-      "createdAt": "2026-04-16T11:54:28.790Z"
+      "createdAt": "2000-01-01T00:00:00.000Z"
     },
     {
-      "noteId": "Sjn4UYJMZkNKBlJU4TY6",
-      "revisionNumber": 2,
-      "authorId": "REDACTED_FIREBASE_UID_28_CHARS",
-      "content": "Blah Blah Blah\n\nAnother note.",
+      "noteId": "synthetic-id-10",
+      "revisionNumber": 1,
+      "authorId": "synthetic-id-2",
+      "content": "synthetic text",
       "deleted": false,
       "topics": [
-        "topic 1"
+        "synthetic-topic-1"
       ],
-      "createdAt": "2026-04-16T11:49:34.510Z"
+      "createdAt": "2000-01-01T00:00:00.000Z"
     }
   ],
   "cursor": null
