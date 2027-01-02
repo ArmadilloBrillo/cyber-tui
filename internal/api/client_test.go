@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -773,6 +774,33 @@ func TestHTTPSubscribeDMs_SanitizesControlChars(t *testing.T) {
 	}
 }
 
+func TestHTTPSubscribeDMs_SanitizesDecodedArt(t *testing.T) {
+	encoded := base64.StdEncoding.EncodeToString([]byte("\x1b]0;pwned\x07art\n"))
+	c, _ := newClientWithRTDB(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		writeSSEEvent(w, "put", fmt.Sprintf(`{"path":"/msg1","data":{"senderId":"u2","senderUsername":"case","content":%q,"timestamp":1700000001000,"style":"art"}}`, encoded))
+	}))
+
+	ch, cancel, err := c.SubscribeDMs(context.Background(), "conv1")
+	if err != nil {
+		t.Fatalf("SubscribeDMs: %v", err)
+	}
+	defer cancel()
+
+	select {
+	case msg, ok := <-ch:
+		if !ok {
+			t.Fatal("channel closed before delivering message")
+		}
+		if got, want := msg.Body, "]0;pwnedart\n"; got != want {
+			t.Errorf("Body = %q, want %q", got, want)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for message")
+	}
+}
+
 // TestHTTPSubscribeDMs_ParsesAttachmentsAndStyle confirms the RTDB DM wire
 // struct decodes imageUrl/gifUrl/audioAttachment/style the same as the REST path.
 func TestHTTPSubscribeDMs_ParsesAttachmentsAndStyle(t *testing.T) {
@@ -914,6 +942,33 @@ func TestHTTPSubscribeRoom_SanitizesControlChars(t *testing.T) {
 		}
 		if strings.ContainsRune(msg.Body, 0x1b) {
 			t.Errorf("msg.Body contains unstripped ESC: %q", msg.Body)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for message")
+	}
+}
+
+func TestHTTPSubscribeRoom_SanitizesDecodedArt(t *testing.T) {
+	encoded := base64.StdEncoding.EncodeToString([]byte("\x1b]0;pwned\x07art\n"))
+	c, _ := newClientWithRTDB(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		writeSSEEvent(w, "put", fmt.Sprintf(`{"path":"/msg1","data":{"userId":"u2","username":"case","content":%q,"timestamp":1700000001000,"style":"art"}}`, encoded))
+	}))
+
+	ch, cancel, err := c.SubscribeRoom(context.Background(), "zion")
+	if err != nil {
+		t.Fatalf("SubscribeRoom: %v", err)
+	}
+	defer cancel()
+
+	select {
+	case msg, ok := <-ch:
+		if !ok {
+			t.Fatal("channel closed before delivering message")
+		}
+		if got, want := msg.Body, "]0;pwnedart\n"; got != want {
+			t.Errorf("Body = %q, want %q", got, want)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for message")
@@ -1320,6 +1375,50 @@ func TestHTTPGetRoomMessages_DecodesArtBody(t *testing.T) {
 	}
 }
 
+func TestHTTPGetRoomMessages_SanitizesDecodedArt(t *testing.T) {
+	encoded := base64.StdEncoding.EncodeToString([]byte("\x1b]0;pwned\x07art\n"))
+	c := newClient(t, authHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeOK(t, w, []map[string]any{
+			{"id": "m1", "userId": "u1", "username": "case", "content": encoded, "timestamp": 1700000001000, "style": "art"},
+		})
+	})))
+	if _, err := c.LoginWithRefreshToken("tok"); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	msgs, err := c.GetRoomMessages("general", 50, 0)
+	if err != nil {
+		t.Fatalf("GetRoomMessages: %v", err)
+	}
+	if len(msgs) != 1 {
+		t.Fatalf("len(msgs) = %d, want 1", len(msgs))
+	}
+	if got, want := msgs[0].Body, "]0;pwnedart\n"; got != want {
+		t.Errorf("Body = %q, want %q", got, want)
+	}
+}
+
+func TestHTTPGetRoomMessages_SanitizesRaw8BitArt(t *testing.T) {
+	encoded := base64.StdEncoding.EncodeToString([]byte{0x9b})
+	c := newClient(t, authHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeOK(t, w, []map[string]any{
+			{"id": "m1", "userId": "u1", "username": "case", "content": encoded, "timestamp": 1700000001000, "style": "art"},
+		})
+	})))
+	if _, err := c.LoginWithRefreshToken("tok"); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	msgs, err := c.GetRoomMessages("general", 50, 0)
+	if err != nil {
+		t.Fatalf("GetRoomMessages: %v", err)
+	}
+	if len(msgs) != 1 {
+		t.Fatalf("len(msgs) = %d, want 1", len(msgs))
+	}
+	if msgs[0].Body != "" {
+		t.Errorf("Body = %q, want empty after raw 8-bit CSI removal", msgs[0].Body)
+	}
+}
+
 // TestHTTPGetRoomMessages_SanitizesControlChars guards against a regression
 // of the 2026-07-24 review's sanitize-bypass finding for cIRC room history.
 func TestHTTPGetRoomMessages_SanitizesControlChars(t *testing.T) {
@@ -1388,6 +1487,28 @@ func TestHTTPGetMessages_SanitizesControlChars(t *testing.T) {
 	}
 	if strings.ContainsRune(msgs[0].Body, 0x1b) {
 		t.Errorf("Body contains unstripped ESC: %q", msgs[0].Body)
+	}
+}
+
+func TestHTTPGetMessages_SanitizesDecodedArt(t *testing.T) {
+	encoded := base64.StdEncoding.EncodeToString([]byte("\x1b]0;pwned\x07art\n"))
+	c := newClient(t, authHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeOK(t, w, []map[string]any{
+			{"id": "m1", "senderId": "u1", "senderUsername": "case", "content": encoded, "timestamp": 1700000001000, "style": "art"},
+		})
+	})))
+	if _, err := c.LoginWithRefreshToken("tok"); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	msgs, err := c.GetMessages("c1", 50, 0)
+	if err != nil {
+		t.Fatalf("GetMessages: %v", err)
+	}
+	if len(msgs) != 1 {
+		t.Fatalf("len(msgs) = %d, want 1", len(msgs))
+	}
+	if got, want := msgs[0].Body, "]0;pwnedart\n"; got != want {
+		t.Errorf("Body = %q, want %q", got, want)
 	}
 }
 

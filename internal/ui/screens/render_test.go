@@ -1,7 +1,10 @@
 package screens
 
 import (
+	"encoding/base64"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,6 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
+	"github.com/ragnar/cyber-tui/internal/api"
 	"github.com/ragnar/cyber-tui/internal/model"
 	"github.com/ragnar/cyber-tui/internal/ui/theme"
 )
@@ -637,6 +641,35 @@ func TestRenderCircMessages_ArtStyleSkipsWrapAndMarkdown(t *testing.T) {
 		if !strings.Contains(out, line) {
 			t.Errorf("expected art line %q preserved verbatim, got: %q", line, out)
 		}
+	}
+}
+
+func TestRenderCircMessages_ArtSanitizesDecodedControlCharacters(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.Ascii)
+	t.Cleanup(func() { lipgloss.SetColorProfile(termenv.Ascii) })
+
+	encoded := base64.StdEncoding.EncodeToString([]byte("\x1b]0;pwned\x07art\n"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"data":[{"id":"m1","userId":"u1","username":"case","content":%q,"timestamp":1700000001000,"style":"art"}]}`, encoded)
+	}))
+	t.Cleanup(srv.Close)
+
+	client := api.NewHTTPClientForTesting(srv.URL, srv.Client())
+	msgs, err := client.GetRoomMessages("general", 50, 0)
+	if err != nil {
+		t.Fatalf("GetRoomMessages: %v", err)
+	}
+	if len(msgs) != 1 {
+		t.Fatalf("len(msgs) = %d, want 1", len(msgs))
+	}
+
+	out := renderCircMessages(msgs, time.UTC, "datetime", 80, "", nil)
+	if strings.ContainsRune(out, 0x1b) || strings.ContainsRune(out, 0x07) {
+		t.Errorf("rendered output contains decoded control characters: %q", out)
+	}
+	if !strings.Contains(out, "]0;pwnedart") {
+		t.Errorf("rendered output does not contain the decoded art: %q", out)
 	}
 }
 
