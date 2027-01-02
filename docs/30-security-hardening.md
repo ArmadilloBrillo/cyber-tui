@@ -15,15 +15,20 @@ embed ESC/OSC control sequences that execute in a viewer's terminal.
 
 New package `internal/sanitize`:
 
-- `Strip(s string) string` removes C0/C1 control characters and DEL while
-  preserving tab and newline.
+- `Strip(s string) string` removes C0/C1 control characters, DEL, and invalid
+  UTF-8 sequences while preserving tab and newline. Invalid UTF-8 is normalized
+  first because raw 8-bit controls such as `0x9B` (CSI) and `0x9D` (OSC) are not
+  valid UTF-8 and would otherwise bypass the control-character check.
 - `Strings(v any)` reflectively cleans every string field of a decoded value,
   recursing through nested structs, pointers, and slices.
 
 `sanitize.Strings` is called at every wire-to-model converter in
-`internal/api/client.go` and at the post-create response paths, so all server
-text is sanitized at the API boundary before it can reach any screen. Mock data
-is developer-controlled and is not sanitized.
+`internal/api/client.go` and at the post-create response paths, so server text
+handled by those converters is sanitized at the API boundary before it can reach
+a screen. The guarantee has two exceptions: map fields, which are not displayed,
+and some raw error text, which is planned for a later fix. Art content is
+base64-encoded during that pass, so `decodeArtBody` also applies `sanitize.Strip`
+to the decoded string. Mock data is developer-controlled and is not sanitized.
 
 ### 2. URL opener scheme allowlist
 

@@ -1123,7 +1123,7 @@ func decodeArtBody(content string, styles []string) string {
 		log.Printf("api: decodeArtBody: bad base64 for art message")
 		return content
 	}
-	return string(decoded)
+	return sanitize.Strip(string(decoded))
 }
 
 func wirePostToModel(w wirePost) model.Post {

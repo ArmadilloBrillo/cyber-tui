@@ -12,9 +12,12 @@ import (
 	"unicode"
 )
 
-// Strip removes control characters (C0, C1, and DEL) from s while preserving tab
-// and newline, which are legitimate layout whitespace.
+// Strip removes control characters (C0, C1, and DEL) and invalid UTF-8 sequences
+// from s while preserving tab and newline, which are legitimate layout whitespace.
+// Invalid UTF-8 is normalized first because raw 8-bit controls such as 0x9B
+// (CSI) and 0x9D (OSC) are not valid UTF-8 runes and would bypass the check.
 func Strip(s string) string {
+	s = strings.ToValidUTF8(s, "")
 	if !strings.ContainsFunc(s, isControl) {
 		return s
 	}
